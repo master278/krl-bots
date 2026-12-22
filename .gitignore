@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+/package-lock.json
+
+# Production build output
+/dist
+/dist-server
+
+# Data & workspace (SQLite)
+/data
+/.backup
+
+# Environment
+.env
+
+# IDE
+.vscode/
+*.tsvs
+*.tiw
+
+# Logs
+*.log
+logs/
+
+# Electron
+*.db*
+/release

@@ -1,0 +1,78 @@
+{
+  "name": "krl-bots",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "author": "KRL BOTS",
+  "description": "KRL BOTS — a local multi-agent AI workspace with persistent Markdown memory, rooms, and approval-gated tools.",
+  "scripts": {
+    "dev": "tsx watch server/index.ts",
+    "build": "npm run typecheck && vite build",
+    "start": "tsx server/index.ts --prod",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "lint": "eslint .",
+    "check": "npm run typecheck && npm run lint && npm test",
+    "test": "node --import tsx --test server/tests/store.test.ts server/tests/memory.test.ts server/tests/tools.test.ts server/tests/providers.test.ts server/tests/turns.test.ts server/tests/cancellation.test.ts server/tests/mcp-approval.test.ts server/tests/backup-security.test.ts server/tests/http-guards.test.ts server/tests/recovery.test.ts",
+    "desktop": "electron .",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs",
+    "package:win": "npm run build:server && npm run build && electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.krlbots.app",
+    "productName": "KRL BOTS",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/**/*",
+      "dist/**/*",
+      "dist-server/**/*",
+      "mcp/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "desktop/assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "express": "^4.21.2",
+    "highlight.js": "^11.11.1",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^9.0.3",
+    "rehype-highlight": "^7.0.1",
+    "remark-gfm": "^4.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.15.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.76.0",
+    "vite": "^6.0.7"
+  }
+}

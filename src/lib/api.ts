@@ -1,0 +1,296 @@
+import type {
+  AuditEntry,
+  Bot,
+  ObservabilityStats,
+  Tool,
+  BotFiles,
+  Bootstrap,
+  Connector,
+  McpHealth,
+  McpServer,
+  McpToolInfo,
+  Message,
+  Provider,
+  Room,
+  RoomFiles,
+  Schedule,
+  SearchResult,
+  SummarizeResult
+} from "./types";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers ?? {})
+    }
+  });
+
+  const isJson = (response.headers.get("content-type") ?? "").includes("application/json");
+  const payload = isJson ? await response.json() : await response.text();
+
+  if (!response.ok) {
+    const message =
+      payload && typeof payload === "object" && "error" in payload
+        ? String((payload as { error: unknown }).error)
+        : `Request failed with HTTP ${response.status}`;
+    throw new ApiError(message, response.status);
+  }
+  return payload as T;
+}
+
+function id(value: string): string {
+  return encodeURIComponent(value);
+}
+
+export const api = {
+  bootstrap: () => request<Bootstrap>("/api/bootstrap"),
+  health: () => request<{ ok: boolean; version: string; storage?: string }>("/api/health"),
+
+  messages: (conversationId: string) =>
+    request<{ messages: Message[] }>(`/api/conversations/${id(conversationId)}/messages`),
+
+  sendMessage: (conversationId: string, content: string) =>
+    request<{ message: Message }>(`/api/conversations/${id(conversationId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content })
+    }),
+
+  stopGeneration: (conversationId: string) =>
+    request<{ ok: boolean; stopped: boolean }>(`/api/conversations/${id(conversationId)}/stop`, {
+      method: "POST",
+      body: JSON.stringify({})
+    }),
+
+  exportUrl: (conversationId: string, format: "md" | "json") =>
+    `/api/conversations/${id(conversationId)}/export?format=${format}`,
+
+  search: (query: string) =>
+    request<{ results: SearchResult[] }>(`/api/search?q=${encodeURIComponent(query)}`),
+
+  rememberUrl: (input: {
+    url: string;
+    targetKind: "bot" | "room";
+    targetId: string;
+  }) =>
+    request<{ ok: boolean; path: string; bytes: number; title?: string }>("/api/research/remember", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
+
+  summarize: (conversationId: string, botId?: string) =>
+    request<SummarizeResult>(`/api/conversations/${id(conversationId)}/summarize`, {
+      method: "POST",
+      body: JSON.stringify({ botId: botId ?? "" })
+    }),
+
+  decideTool: (messageId: string, toolCallId: string, approved: boolean, reason?: string) =>
+    request<{ ok: boolean; approved: boolean }>(
+      `/api/messages/${id(messageId)}/tool-calls/${id(toolCallId)}/decision`,
+      { method: "POST", body: JSON.stringify({ approved, reason }) }
+    ),
+
+  regenerate: (messageId: string) =>
+    request<{ ok: boolean; conversationId: string }>(`/api/messages/${id(messageId)}/regenerate`, {
+      method: "POST",
+      body: JSON.stringify({})
+    }),
+
+  editMessage: (messageId: string, content: string) =>
+    request<{ ok: boolean; conversationId: string }>(`/api/messages/${id(messageId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ content })
+    }),
+
+  createBot: (input: Partial<Bot> & { name: string }) =>
+    request<{ bot: Bot }>("/api/bots", { method: "POST", body: JSON.stringify(input) }),
+
+  updateBot: (botId: string, patch: Partial<Bot>) =>
+    request<{ bot: Bot }>(`/api/bots/${id(botId)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+
+  deleteBot: (botId: string) => request<{ ok: boolean }>(`/api/bots/${id(botId)}`, { method: "DELETE" }),
+
+  botFiles: (botId: string) => request<BotFiles>(`/api/bots/${id(botId)}/files`),
+
+  saveBotFile: (botId: string, kind: "agents" | "memory", content: string) =>
+    request<{ ok: boolean; path: string; bytes: number }>(`/api/bots/${id(botId)}/files/${kind}`, {
+      method: "PUT",
+      body: JSON.stringify({ content })
+    }),
+
+  consolidateMemory: (botId: string) =>
+    request<{ content: string; method: "model" | "local" }>(`/api/bots/${id(botId)}/consolidate`, {
+      method: "POST",
+      body: JSON.stringify({})
+    }),
+
+  createRoom: (input: {
+    name: string;
+    emoji: string;
+    description: string;
+    memberIds: string[];
+    autoRespond: boolean;
+  }) => request<{ room: Room }>("/api/rooms", { method: "POST", body: JSON.stringify(input) }),
+
+  updateRoom: (roomId: string, patch: Partial<Room>) =>
+    request<{ room: Room }>(`/api/rooms/${id(roomId)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+
+  deleteRoom: (roomId: string) => request<{ ok: boolean }>(`/api/rooms/${id(roomId)}`, { method: "DELETE" }),
+
+  roomFiles: (roomId: string) => request<RoomFiles>(`/api/rooms/${id(roomId)}/files`),
+
+  saveRoomNotes: (roomId: string, notes: string) =>
+    request<{ ok: boolean; path: string; bytes: number }>(`/api/rooms/${id(roomId)}/files/notes`, {
+      method: "PUT",
+      body: JSON.stringify({ notes })
+    }),
+
+  createProvider: (input: {
+    name: string;
+    baseUrl: string;
+    apiKey: string;
+    models: string[];
+    pricePerMTokIn?: number;
+    pricePerMTokOut?: number;
+  }) => request<{ provider: Provider }>("/api/providers", { method: "POST", body: JSON.stringify(input) }),
+
+  updateProvider: (providerId: string, patch: Partial<Provider>) =>
+    request<{ provider: Provider }>(`/api/providers/${id(providerId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    }),
+
+  deleteProvider: (providerId: string) =>
+    request<{ ok: boolean }>(`/api/providers/${id(providerId)}`, { method: "DELETE" }),
+
+  testProvider: (providerId: string) =>
+    request<{ ok: boolean; latencyMs: number; models?: string[]; error?: string }>(
+      `/api/providers/${id(providerId)}/test`,
+      { method: "POST", body: JSON.stringify({}) }
+    ),
+
+  fetchModels: (providerId: string) =>
+    request<{ models: string[] }>(`/api/providers/${id(providerId)}/models`, {
+      method: "POST",
+      body: JSON.stringify({})
+    }),
+
+  createMcpServer: (input: { name: string; command: string; args: string[]; enabled: boolean }) =>
+    request<{ server: McpServer }>("/api/mcp/servers", { method: "POST", body: JSON.stringify(input) }),
+
+  updateMcpServer: (serverId: string, patch: Partial<McpServer>) =>
+    request<{ server: McpServer }>(`/api/mcp/servers/${id(serverId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    }),
+
+  deleteMcpServer: (serverId: string) =>
+    request<{ ok: boolean }>(`/api/mcp/servers/${id(serverId)}`, { method: "DELETE" }),
+
+  approveMcpServer: (serverId: string, approved: boolean) =>
+    request<{ server: McpServer }>(`/api/mcp/servers/${id(serverId)}/approval`, {
+      method: "POST",
+      body: JSON.stringify({ approved })
+    }),
+
+  mcpTools: (serverId: string) =>
+    request<{ ok: boolean; tools: McpToolInfo[]; error?: string }>(
+      `/api/mcp/servers/${id(serverId)}/tools?force=1`
+    ),
+
+  createConnector: (input: {
+    name: string;
+    kind: Connector["kind"];
+    baseUrl: string;
+    authType: Connector["authType"];
+    token: string;
+    headerName?: string;
+    enabled: boolean;
+  }) => request<{ connector: Connector }>("/api/connectors", { method: "POST", body: JSON.stringify(input) }),
+
+  updateConnector: (connectorId: string, patch: Partial<Connector>) =>
+    request<{ connector: Connector }>(`/api/connectors/${id(connectorId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    }),
+
+  deleteConnector: (connectorId: string) =>
+    request<{ ok: boolean }>(`/api/connectors/${id(connectorId)}`, { method: "DELETE" }),
+
+  testConnector: (connectorId: string) =>
+    request<{ ok: boolean; output: string; error?: string; exitCode?: number | null; durationMs?: number }>(
+      `/api/connectors/${id(connectorId)}/test`,
+      { method: "POST", body: JSON.stringify({}) }
+    ),
+
+  mcpHealth: () => request<{ servers: McpHealth[] }>("/api/mcp/health"),
+
+  createTool: (input: {
+    name: string;
+    label: string;
+    description: string;
+    risk: string;
+    params: Record<string, { type: string; description: string }>;
+    enabled: boolean;
+  }) => request<{ tool: Tool }>("/api/tools", { method: "POST", body: JSON.stringify(input) }),
+
+  updateTool: (toolId: string, patch: Partial<Tool>) =>
+    request<{ tool: Tool }>(`/api/tools/${id(toolId)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+
+  deleteTool: (toolId: string) =>
+    request<{ ok: boolean }>(`/api/tools/${id(toolId)}`, { method: "DELETE" }),
+
+  observabilityStats: () => request<ObservabilityStats>("/api/observability/stats"),
+
+  observabilityAudit: (limit = 100) =>
+    request<{ audit: AuditEntry[]; total: number }>(`/api/observability/audit?limit=${limit}`),
+
+  audit: (limit = 30) => request<{ entries: AuditEntry[] }>(`/api/audit?limit=${limit}`),
+
+  schedules: () => request<{ schedules: Schedule[] }>("/api/schedules"),
+  createSchedule: (input: Partial<Schedule> & { name: string; cron: string; conversationId: string; prompt: string }) =>
+    request<{ schedule: Schedule }>("/api/schedules", { method: "POST", body: JSON.stringify(input) }),
+  updateSchedule: (scheduleId: string, patch: Partial<Schedule>) =>
+    request<{ schedule: Schedule }>(`/api/schedules/${id(scheduleId)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteSchedule: (scheduleId: string) => request<{ ok: boolean }>(`/api/schedules/${id(scheduleId)}`, { method: "DELETE" }),
+  runSchedule: (scheduleId: string) =>
+    request<{ ok: boolean }>(`/api/schedules/${id(scheduleId)}/run`, { method: "POST", body: JSON.stringify({}) }),
+
+  backup: async (passphrase?: string): Promise<Blob> => {
+    const response = await fetch("/api/backup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase: passphrase ?? "" })
+    });
+    if (!response.ok) {
+      let message = `Request failed with HTTP ${response.status}`;
+      try {
+        const payload = (await response.json()) as { error?: unknown };
+        if (payload?.error) message = String(payload.error);
+      } catch {
+        // keep the status message
+      }
+      throw new ApiError(message, response.status);
+    }
+    return response.blob();
+  },
+
+  restoreBackup: (bundle: unknown, passphrase?: string) =>
+    request<{ ok: boolean; bots: number; messages: number }>("/api/backup/restore", {
+      method: "POST",
+      body: JSON.stringify({ bundle, passphrase: passphrase ?? "" })
+    }),
+
+  reorder: (input: { bots?: string[]; rooms?: string[] }) =>
+    request<{ ok: boolean }>("/api/workspace/reorder", { method: "POST", body: JSON.stringify(input) })
+};
