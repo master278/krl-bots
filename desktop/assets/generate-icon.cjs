@@ -1,10 +1,12 @@
 // Generates desktop/assets/icon.png (256x256) without any image dependency.
-// A dark tile with a lime agent-network motif. Run: node desktop/assets/generate-icon.cjs
+// A dark tile with a lime agent-network motif.
+// Run: node desktop/assets/generate-icon.cjs [size] [output]
+// Example: node desktop/assets/generate-icon.cjs 512 public/icon-512.png
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 
-const SIZE = 256;
+const SIZE = Number(process.argv[2]) || 256;
 const SCALE = 4; // supersampling factor for smooth edges
 const W = SIZE * SCALE;
 
@@ -64,7 +66,8 @@ function line(x0, y0, x1, y1, thickness, color) {
   }
 }
 
-const s = (value) => Math.round(value * SCALE);
+// The motif is authored in a 256px design space; map it onto any output size.
+const s = (value) => Math.round((value * W) / 256);
 const bg = [7, 8, 11, 255];
 const lime = [200, 248, 90, 255];
 const violet = [139, 124, 255, 255];
@@ -131,6 +134,6 @@ const png = Buffer.concat([
   chunk("IEND", Buffer.alloc(0))
 ]);
 
-const target = path.join(__dirname, "icon.png");
+const target = process.argv[3] ? path.resolve(process.argv[3]) : path.join(__dirname, "icon.png");
 fs.writeFileSync(target, png);
 console.log(`Wrote ${target} (${png.length} bytes)`);
