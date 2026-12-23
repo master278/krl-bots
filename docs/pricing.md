@@ -110,7 +110,8 @@ Enterprise includes self-hosted deployment. The server runs anywhere Node runs.
 
 ---
 
-_Operator notes (not for publication): checkout is a Stripe Payment Link whose
-confirmation page points at `/checkout/success?session_id={CHECKOUT_SESSION_ID}`.
-Set `STRIPE_SECRET_KEY`, `STRIPE_PAYMENT_LINK` and `KRL_LICENSE_PRIVATE_KEY` on
-the deployment; link metadata `tier`, `seats`, `days` select what is issued._
+_Operator notes (not for publication): checkout uses a Polar.sh Checkout Link
+whose Success URL points at `/checkout/success?checkout_id={CHECKOUT_ID}`.
+Set `POLAR_ACCESS_TOKEN`, `POLAR_CHECKOUT_LINK` and `KRL_LICENSE_PRIVATE_KEY`
+on the deployment; link metadata `tier`, `seats`, `days` select what is issued.
+Polar is a merchant of record, which handles VAT and payouts to South Africa._

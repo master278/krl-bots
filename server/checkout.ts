@@ -4,13 +4,19 @@ import { DATA_DIR } from "./paths";
 import { signLicensePayload, type LicensePayload } from "./license";
 
 /**
- * Stripe checkout flow.
+ * Checkout flow (Polar.sh or Stripe).
  *
- * A Stripe Payment Link redirects to
+ * Polar (default for this project):
+ *   Checkout Link success URL:
+ *   /checkout/success?checkout_id={CHECKOUT_ID}
+ *   The page verifies the checkout with GET {POLAR_API_BASE}/v1/checkouts/{id}
+ *   (status must be "succeeded"), then signs a license key.
+ *
+ * Stripe (alternative):
+ *   Payment Link confirmation URL:
  *   /checkout/success?session_id={CHECKOUT_SESSION_ID}
- * This module verifies that session directly with the Stripe API, then signs
- * a license key with the vendor private key and shows it to the buyer.
- * Keys are idempotent per checkout session.
+ *
+ * Keys are idempotent per checkout. The signing key never reaches the buyer.
  */
 
 export interface CheckoutResult {
@@ -37,6 +43,13 @@ interface StripeSession {
   metadata?: Record<string, string>;
 }
 
+interface PolarCheckout {
+  id: string;
+  status?: string;
+  customer_email?: string | null;
+  metadata?: Record<string, string | number | boolean>;
+}
+
 const PAID_TIERS = new Set(["pro", "team", "enterprise"]);
 
 function issuedFile(): string {
@@ -60,8 +73,13 @@ export function stripeConfigured(): boolean {
   return Boolean(process.env.STRIPE_SECRET_KEY);
 }
 
+export function polarConfigured(): boolean {
+  return Boolean(process.env.POLAR_ACCESS_TOKEN);
+}
+
+/** The link customers pay through (Polar first, Stripe as a fallback). */
 export function paymentLink(): string {
-  return process.env.STRIPE_PAYMENT_LINK || "";
+  return process.env.POLAR_CHECKOUT_LINK || process.env.STRIPE_PAYMENT_LINK || "";
 }
 
 function privateKeyPem(): string | null {
@@ -74,10 +92,99 @@ function privateKeyPem(): string | null {
   }
 }
 
+function paidTier(value: unknown): LicensePayload["tier"] {
+  return (typeof value === "string" && PAID_TIERS.has(value) ? value : "pro") as LicensePayload["tier"];
+}
+
+function issueAndStore(
+  idempotencyKey: string,
+  tier: LicensePayload["tier"],
+  email: string,
+  seats: number,
+  days: number,
+  pem: string,
+  now: number
+): CheckoutResult {
+  const payload: LicensePayload = {
+    v: 1,
+    tier,
+    email,
+    seats,
+    issuedAt: now,
+    expiresAt: now + days * 24 * 60 * 60 * 1000
+  };
+  const key = signLicensePayload(payload, pem);
+  const map = readIssued();
+  map[idempotencyKey] = { key, tier, email, issuedAt: now };
+  writeIssued(map);
+  return { ok: true, key, tier, email };
+}
+
+function existingKey(idempotencyKey: string): CheckoutResult | null {
+  const existing = readIssued()[idempotencyKey];
+  if (!existing) return null;
+  return { ok: true, key: existing.key, tier: existing.tier, email: existing.email };
+}
+
 /**
- * Look up a paid Stripe checkout session and return (or create) its license
- * key. `deps` lets tests inject the Stripe fetch and the signing key.
+ * Polar: verify a checkout session and issue its key.
+ * `deps` lets tests inject fetch and the signing key.
  */
+export async function issueKeyForPolarCheckout(
+  checkoutId: string,
+  deps: { fetchFn?: typeof fetch; privateKey?: string; now?: number } = {}
+): Promise<CheckoutResult> {
+  if (!/^[0-9a-fA-F-]{36}$/.test(checkoutId)) {
+    return { ok: false, reason: "That checkout id is not valid." };
+  }
+  const cacheKey = `polar:${checkoutId}`;
+  const cached = existingKey(cacheKey);
+  if (cached) return cached;
+
+  const token = process.env.POLAR_ACCESS_TOKEN;
+  if (!token) {
+    return { ok: false, reason: "Polar is not configured on this deployment." };
+  }
+
+  const fetchFn = deps.fetchFn ?? fetch;
+  const base = (process.env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "");
+  let checkout: PolarCheckout;
+  try {
+    const response = await fetchFn(`${base}/v1/checkouts/${encodeURIComponent(checkoutId)}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+    });
+    if (!response.ok) {
+      return { ok: false, reason: "Polar could not find that checkout." };
+    }
+    checkout = (await response.json()) as PolarCheckout;
+  } catch {
+    return { ok: false, reason: "Polar could not be reached. Try again in a minute." };
+  }
+
+  if (checkout.status !== "succeeded") {
+    return { ok: false, reason: "That checkout has not completed yet. Pay first, then reload this page." };
+  }
+
+  const pem = deps.privateKey ?? privateKeyPem();
+  if (!pem) {
+    return { ok: false, reason: "The license signing key is not configured on this deployment." };
+  }
+
+  const meta = checkout.metadata ?? {};
+  const seats = Math.max(1, Number(meta.seats) || 1);
+  const days = Math.max(1, Number(meta.days) || 365);
+  return issueAndStore(
+    cacheKey,
+    paidTier(meta.tier),
+    checkout.customer_email ?? "",
+    seats,
+    days,
+    pem,
+    deps.now ?? Date.now()
+  );
+}
+
+/** Stripe: verify a checkout session and issue its key. */
 export async function issueKeyForSession(
   sessionId: string,
   deps: { fetchFn?: typeof fetch; privateKey?: string; now?: number } = {}
@@ -86,10 +193,9 @@ export async function issueKeyForSession(
     return { ok: false, reason: "That checkout session id is not valid." };
   }
 
-  const existing = readIssued()[sessionId];
-  if (existing) {
-    return { ok: true, key: existing.key, tier: existing.tier, email: existing.email };
-  }
+  const cacheKey = `stripe:${sessionId}`;
+  const cached = existingKey(cacheKey);
+  if (cached) return cached;
 
   const secret = process.env.STRIPE_SECRET_KEY;
   if (!secret) {
@@ -120,27 +226,18 @@ export async function issueKeyForSession(
     return { ok: false, reason: "The license signing key is not configured on this deployment." };
   }
 
-  const requestedTier = session.metadata?.tier ?? "pro";
-  const tier = (PAID_TIERS.has(requestedTier) ? requestedTier : "pro") as LicensePayload["tier"];
-  const seats = Math.max(1, Number(session.metadata?.seats) || 1);
-  const days = Math.max(1, Number(session.metadata?.days) || 365);
-  const now = deps.now ?? Date.now();
-
-  const payload: LicensePayload = {
-    v: 1,
-    tier,
-    email: session.customer_details?.email ?? "",
+  const meta = session.metadata ?? {};
+  const seats = Math.max(1, Number(meta.seats) || 1);
+  const days = Math.max(1, Number(meta.days) || 365);
+  return issueAndStore(
+    cacheKey,
+    paidTier(meta.tier),
+    session.customer_details?.email ?? "",
     seats,
-    issuedAt: now,
-    expiresAt: now + days * 24 * 60 * 60 * 1000
-  };
-  const key = signLicensePayload(payload, pem);
-
-  const map = readIssued();
-  map[sessionId] = { key, tier, email: payload.email, issuedAt: now };
-  writeIssued(map);
-
-  return { ok: true, key, tier, email: payload.email };
+    days,
+    pem,
+    deps.now ?? Date.now()
+  );
 }
 
 const escapeHtml = (value: string): string =>
@@ -159,7 +256,7 @@ export function checkoutPage(result: CheckoutResult): string {
     : `
       <h1>We could not issue a key</h1>
       <p>${escapeHtml(result.reason ?? "Something went wrong.")}</p>
-      <p class="muted">If you were charged, reply to your Stripe receipt and we will send your key.</p>`;
+      <p class="muted">If you were charged, reply to your purchase receipt and we will send your key.</p>`;
 
   return `<!doctype html>
 <html lang="en">

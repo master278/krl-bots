@@ -51,7 +51,7 @@ import {
   usageSummary,
   verifyLicenseKey
 } from "./license";
-import { checkoutPage, issueKeyForSession, paymentLink, stripeConfigured } from "./checkout";
+import { checkoutPage, issueKeyForPolarCheckout, issueKeyForSession, paymentLink, polarConfigured, stripeConfigured } from "./checkout";
 import { clearMcpCache, discoverMcpTools, mcpSignature } from "./mcp";
 import { addSseClient, broadcast, clientCount, heartbeat } from "./events";
 import { decryptBackup, encryptBackup, isEncryptedBackup, tokenMatches, validateBackup } from "./backup";
@@ -1331,15 +1331,18 @@ function licensePayload(): {
     entitlements: currentEntitlements(),
     usage: usageSummary(workspaces),
     tiers: TIERS.map((tier) => entitlementsFor(tier)),
-    checkout: { paymentLink: paymentLink(), configured: stripeConfigured() }
+    checkout: { paymentLink: paymentLink(), configured: stripeConfigured() || polarConfigured() }
   };
 }
 
 app.get("/checkout/success", async (req, res) => {
+  const checkoutId = typeof req.query.checkout_id === "string" ? req.query.checkout_id : "";
   const sessionId = typeof req.query.session_id === "string" ? req.query.session_id : "";
-  const result = sessionId
-    ? await issueKeyForSession(sessionId)
-    : { ok: false, reason: "Missing checkout session. Open this page from the Stripe confirmation link." };
+  const result = checkoutId
+    ? await issueKeyForPolarCheckout(checkoutId)
+    : sessionId
+      ? await issueKeyForSession(sessionId)
+      : { ok: false, reason: "Missing checkout id. Open this page from your purchase confirmation link." };
   res.status(result.ok ? 200 : 400).type("html").send(checkoutPage(result));
 });
 

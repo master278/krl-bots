@@ -5,7 +5,7 @@ import { useTempData } from "./helpers";
 
 // checkout.ts persists issued keys under DATA_DIR, so isolate it first.
 useTempData("krl-checkout-");
-const { issueKeyForSession, checkoutPage } = await import("../checkout");
+const { issueKeyForSession, issueKeyForPolarCheckout, checkoutPage } = await import("../checkout");
 const { verifyLicenseKey } = await import("../license");
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -83,4 +83,65 @@ test("the success page shows the key and escapes it", () => {
   assert.doesNotMatch(page, /<x>/);
   const failure = checkoutPage({ ok: false, reason: "That checkout has not been paid yet." });
   assert.match(failure, /could not issue a key/i);
+});
+
+/* ---------------------------------------------------------------- */
+/* Polar                                                             */
+/* ---------------------------------------------------------------- */
+
+process.env.POLAR_ACCESS_TOKEN = "polar_oat_test";
+const POLAR_ID = "11111111-1111-1111-1111-111111111111";
+
+function polarFetch(checkout: Record<string, unknown>, counter = { calls: 0 }): typeof fetch {
+  return (async () => {
+    counter.calls += 1;
+    return new Response(JSON.stringify(checkout), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+}
+
+test("a succeeded Polar checkout issues a key that verifies", async () => {
+  const result = await issueKeyForPolarCheckout(POLAR_ID, {
+    fetchFn: polarFetch({
+      id: POLAR_ID,
+      status: "succeeded",
+      customer_email: "polar-buyer@example.com",
+      metadata: { tier: "team", seats: "3", days: "365" }
+    }),
+    privateKey: privatePem
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.tier, "team");
+  assert.equal(result.email, "polar-buyer@example.com");
+  const status = verifyLicenseKey(result.key ?? "", publicPem);
+  assert.equal(status.valid, true);
+  assert.equal(status.tier, "team");
+  assert.equal(status.seats, 3);
+});
+
+test("a Polar checkout is idempotent", async () => {
+  const counter = { calls: 0 };
+  const again = await issueKeyForPolarCheckout(POLAR_ID, {
+    fetchFn: polarFetch({}, counter),
+    privateKey: privatePem
+  });
+  assert.equal(again.ok, true);
+  assert.equal(counter.calls, 0);
+});
+
+test("an open Polar checkout is refused", async () => {
+  const result = await issueKeyForPolarCheckout("22222222-2222-2222-2222-222222222222", {
+    fetchFn: polarFetch({ id: "22222222-2222-2222-2222-222222222222", status: "open" }),
+    privateKey: privatePem
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /not completed/i);
+});
+
+test("a malformed Polar checkout id is refused", async () => {
+  const result = await issueKeyForPolarCheckout("not-an-id", {
+    fetchFn: polarFetch({ status: "succeeded" }),
+    privateKey: privatePem
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.reason ?? "", /not valid/i);
 });
