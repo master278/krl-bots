@@ -18,9 +18,9 @@ database, and let a room full of bots plan, build and review together.
 
 ## Free
 
-**$0** · forever
+**$0** · start with a 7-day Pro trial
 
-Everything you need to try a real multi-agent workspace.
+Try everything Pro has to offer for 7 days, then keep using the core workspace for free.
 
 - 1 workspace
 - Up to 3 bots
@@ -35,7 +35,7 @@ Everything you need to try a real multi-agent workspace.
 
 ## Pro
 
-**$15 / month** or **$149 / year** (2 months free)
+**$15 / month** or **$149 / year** (2 months free) · after a free 7-day trial
 
 For people who run agents every day.
 
