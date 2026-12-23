@@ -1503,6 +1503,16 @@ export function ObservabilityModal({
                   >
                     Activate
                   </button>
+                  {licenseState.checkout?.paymentLink && (
+                    <a
+                      className="btn btn-secondary"
+                      href={licenseState.checkout.paymentLink}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Buy a license
+                    </a>
+                  )}
                   {licenseState.license.keyStored && (
                     <button
                       type="button"

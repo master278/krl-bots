@@ -13,7 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm test",
-    "test": "node --import tsx --test server/tests/store.test.ts server/tests/memory.test.ts server/tests/tools.test.ts server/tests/providers.test.ts server/tests/turns.test.ts server/tests/cancellation.test.ts server/tests/mcp-approval.test.ts server/tests/backup-security.test.ts server/tests/http-guards.test.ts server/tests/recovery.test.ts server/tests/license.test.ts",
+    "test": "node --import tsx --test server/tests/store.test.ts server/tests/memory.test.ts server/tests/tools.test.ts server/tests/providers.test.ts server/tests/turns.test.ts server/tests/cancellation.test.ts server/tests/mcp-approval.test.ts server/tests/backup-security.test.ts server/tests/http-guards.test.ts server/tests/recovery.test.ts server/tests/license.test.ts server/tests/checkout.test.ts",
     "desktop": "electron .",
     "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs",
     "package:win": "npm run build:server && npm run build && electron-builder --win nsis"

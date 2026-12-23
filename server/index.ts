@@ -51,6 +51,7 @@ import {
   usageSummary,
   verifyLicenseKey
 } from "./license";
+import { checkoutPage, issueKeyForSession, paymentLink, stripeConfigured } from "./checkout";
 import { clearMcpCache, discoverMcpTools, mcpSignature } from "./mcp";
 import { addSseClient, broadcast, clientCount, heartbeat } from "./events";
 import { decryptBackup, encryptBackup, isEncryptedBackup, tokenMatches, validateBackup } from "./backup";
@@ -150,6 +151,11 @@ function cookieValue(header: string | undefined, name: string): string {
 
 app.use((req, res, next) => {
   if (!ACCESS_TOKEN) {
+    next();
+    return;
+  }
+  // The Stripe checkout success page is opened by buyers who have no app token.
+  if (req.path.startsWith("/checkout/")) {
     next();
     return;
   }
@@ -1317,15 +1323,25 @@ function licensePayload(): {
   entitlements: ReturnType<typeof currentEntitlements>;
   usage: ReturnType<typeof usageSummary>;
   tiers: ReturnType<typeof entitlementsFor>[];
+  checkout: { paymentLink: string; configured: boolean };
 } {
   const workspaces = listWorkspaces().length;
   return {
     license: currentLicense(),
     entitlements: currentEntitlements(),
     usage: usageSummary(workspaces),
-    tiers: TIERS.map((tier) => entitlementsFor(tier))
+    tiers: TIERS.map((tier) => entitlementsFor(tier)),
+    checkout: { paymentLink: paymentLink(), configured: stripeConfigured() }
   };
 }
+
+app.get("/checkout/success", async (req, res) => {
+  const sessionId = typeof req.query.session_id === "string" ? req.query.session_id : "";
+  const result = sessionId
+    ? await issueKeyForSession(sessionId)
+    : { ok: false, reason: "Missing checkout session. Open this page from the Stripe confirmation link." };
+  res.status(result.ok ? 200 : 400).type("html").send(checkoutPage(result));
+});
 
 app.get("/api/license", (_req, res) => {
   res.json(licensePayload());

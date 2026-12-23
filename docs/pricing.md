@@ -107,3 +107,10 @@ Enterprise includes self-hosted deployment. The server runs anywhere Node runs.
 
 **Do you offer refunds?**
 14-day no-questions refund on first purchases.
+
+---
+
+_Operator notes (not for publication): checkout is a Stripe Payment Link whose
+confirmation page points at `/checkout/success?session_id={CHECKOUT_SESSION_ID}`.
+Set `STRIPE_SECRET_KEY`, `STRIPE_PAYMENT_LINK` and `KRL_LICENSE_PRIVATE_KEY` on
+the deployment; link metadata `tier`, `seats`, `days` select what is issued._

@@ -194,6 +194,13 @@ export function entitlementsFor(tier: LicenseTier): Entitlements {
   return { tier, ...TIER_ENTITLEMENTS[tier] };
 }
 
+/** Sign a license payload with the vendor private key (scripts and checkout). */
+export function signLicensePayload(payload: LicensePayload, privateKeyPem: string): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto.sign(null, Buffer.from(body), privateKeyPem).toString("base64url");
+  return `KRL1.${body}.${signature}`;
+}
+
 export function currentEntitlements(now: number = Date.now()): Entitlements {
   const license = currentLicense(now);
   return entitlementsFor(license.valid ? license.tier : "free");

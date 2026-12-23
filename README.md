@@ -51,6 +51,8 @@ workspaces, tools) are exposed at `GET /api/license`.
 - Activate it in the app under **Observability → License**, or with `POST /api/license { "key": "KRL1.…" }`. `DELETE /api/license` removes it.
 - Pricing copy draft: `docs/pricing.md`.
 
+**Stripe checkout (optional).** Set `STRIPE_SECRET_KEY`, `STRIPE_PAYMENT_LINK` and `KRL_LICENSE_PRIVATE_KEY` (the PEM, with `\n` for newlines) on the deployment, and point the Payment Link's confirmation page at `https://<your-host>/checkout/success?session_id={CHECKOUT_SESSION_ID}`. The success page verifies the session with Stripe, signs a key and shows it (idempotent per session; `/checkout/` is exempt from the access token). Payment Link metadata `tier`, `seats` and `days` control what is issued (defaults: `pro`, 1, 365).
+
 ## What you get
 
 - **Bots** — name, emoji avatar, accent color, role, persona prompt, provider, model, temperature, and a tools switch. Each bot gets a private DM plus its own folder of Markdown memory.

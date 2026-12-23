@@ -220,6 +220,7 @@ export interface LicenseState {
   entitlements: Entitlements;
   usage: UsageSummary;
   tiers: Entitlements[];
+  checkout: { paymentLink: string; configured: boolean };
 }
 
 export interface ObservabilityStats {
