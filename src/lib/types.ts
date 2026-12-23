@@ -177,8 +177,49 @@ export interface Bootstrap {
   workspaces: Workspace[];
   activeWorkspace?: string;
   tools: Tool[];
+  license?: LicenseStatus;
+  entitlements?: Entitlements;
+  usage?: UsageSummary;
   auditCount?: number;
   recentAudit?: AuditEntry[];
+}
+
+export type LicenseTier = "free" | "pro" | "team" | "enterprise";
+
+export interface LicenseStatus {
+  tier: LicenseTier;
+  valid: boolean;
+  reason?: string;
+  email?: string;
+  seats?: number;
+  issuedAt?: number;
+  expiresAt?: number | null;
+  keyStored: boolean;
+}
+
+export interface Entitlements {
+  tier: LicenseTier;
+  seats: number;
+  maxBots: number | null;
+  maxWorkspaces: number | null;
+  customTools: boolean;
+  connectors: boolean;
+  observability: boolean;
+  auditRetentionDays: number | null;
+}
+
+export interface UsageSummary {
+  bots: number;
+  rooms: number;
+  tools: number;
+  workspaces: number;
+}
+
+export interface LicenseState {
+  license: LicenseStatus;
+  entitlements: Entitlements;
+  usage: UsageSummary;
+  tiers: Entitlements[];
 }
 
 export interface ObservabilityStats {

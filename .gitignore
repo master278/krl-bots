@@ -12,6 +12,9 @@ node_modules/
 # Environment
 .env
 
+# Vendor license signing keys (never commit)
+/license-keys
+
 # IDE
 .vscode/
 *.tsvs

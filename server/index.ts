@@ -42,6 +42,15 @@ import { chatNonStreaming, listModels } from "./providers";
 import { decideToolCall, editUserMessage, regenerateMessage, sendUserMessage, stopGeneration } from "./turns";
 import { startScheduler, stopScheduler, nextCronTime, RUN_INTERVAL_MS, listSchedules, saveSchedule, removeSchedule, touchSchedule, getSchedule } from "./scheduler";
 import { blockedUrlReason, builtinDefinitions, testConnector } from "./tools";
+import {
+  clearLicenseKey,
+  currentEntitlements,
+  currentLicense,
+  entitlementsFor,
+  saveLicenseKey,
+  usageSummary,
+  verifyLicenseKey
+} from "./license";
 import { clearMcpCache, discoverMcpTools, mcpSignature } from "./mcp";
 import { addSseClient, broadcast, clientCount, heartbeat } from "./events";
 import { decryptBackup, encryptBackup, isEncryptedBackup, tokenMatches, validateBackup } from "./backup";
@@ -292,6 +301,9 @@ app.get("/api/bootstrap", (_req, res) => {
     workspaces: listWorkspaces(),
     activeWorkspace: activeWorkspaceSlug(),
     tools: db.tools,
+    license: currentLicense(),
+    entitlements: currentEntitlements(),
+    usage: usageSummary(listWorkspaces().length),
     auditCount: db.audit.length,
     recentAudit: db.audit
       .slice()
@@ -712,6 +724,16 @@ app.post("/api/bots", (req, res) => {
     return;
   }
   const db = getDb();
+  const limits = currentEntitlements();
+  if (limits.maxBots !== null && db.bots.length >= limits.maxBots) {
+    res.status(402).json({
+      error: `The ${limits.tier} tier allows ${limits.maxBots} bots. Upgrade to add more.`,
+      code: "limit_bots",
+      limit: limits.maxBots,
+      tier: limits.tier
+    });
+    return;
+  }
   const providerId = text(req.body?.providerId, 80) || "demo";
   const provider = db.providers.find((item) => item.id === providerId) ?? db.providers[0];
   if (!provider) {
@@ -1181,6 +1203,15 @@ app.get("/api/tools", (_req, res) => {
 });
 
 app.post("/api/tools", (req, res) => {
+  const limits = currentEntitlements();
+  if (!limits.customTools) {
+    res.status(402).json({
+      error: "Custom plugin tools require the Pro tier or higher.",
+      code: "feature_custom_tools",
+      tier: limits.tier
+    });
+    return;
+  }
   const body = req.body ?? {};
   const name = text(body.name, 64);
   const description = text(body.description, 1000);
@@ -1273,6 +1304,53 @@ app.delete("/api/tools/:id", (req, res) => {
   }
   broadcast("tool_deleted", { toolId: req.params.id });
   res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ */
+/* License                                                             */
+/* ------------------------------------------------------------------ */
+
+const TIERS = ["free", "pro", "team", "enterprise"] as const;
+
+function licensePayload(): {
+  license: ReturnType<typeof currentLicense>;
+  entitlements: ReturnType<typeof currentEntitlements>;
+  usage: ReturnType<typeof usageSummary>;
+  tiers: ReturnType<typeof entitlementsFor>[];
+} {
+  const workspaces = listWorkspaces().length;
+  return {
+    license: currentLicense(),
+    entitlements: currentEntitlements(),
+    usage: usageSummary(workspaces),
+    tiers: TIERS.map((tier) => entitlementsFor(tier))
+  };
+}
+
+app.get("/api/license", (_req, res) => {
+  res.json(licensePayload());
+});
+
+app.post("/api/license", (req, res) => {
+  const key = text(req.body?.key, 4000);
+  if (!key) {
+    res.status(400).json({ error: "Paste a license key first." });
+    return;
+  }
+  const status = verifyLicenseKey(key);
+  if (!status.valid) {
+    res.status(400).json({ error: status.reason ?? "That license key is not valid." });
+    return;
+  }
+  saveLicenseKey(key);
+  broadcast("license_updated", { tier: status.tier });
+  res.json(licensePayload());
+});
+
+app.delete("/api/license", (_req, res) => {
+  clearLicenseKey();
+  broadcast("license_updated", { tier: "free" });
+  res.json(licensePayload());
 });
 
 /* ------------------------------------------------------------------ */

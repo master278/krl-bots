@@ -40,6 +40,17 @@ A GitHub Actions workflow (`.github/workflows/ci.yml`) runs typecheck, lint, tes
 
 Environment overrides: `PORT` (default `3000`), `HOST` (default `127.0.0.1`).
 
+### Licensing
+
+License keys are verified fully offline (Ed25519 signatures, no license server).
+Tiers and their limits live in `server/license.ts`; live usage counters (bots,
+workspaces, tools) are exposed at `GET /api/license`.
+
+- `node scripts/license-keygen.mjs` creates `license-keys/private.pem` and `public.pem` (git-ignored). The public key is embedded in `server/licensePublicKey.ts`.
+- `node scripts/issue-license.mjs --tier pro --email buyer@example.com --days 365` prints a key.
+- Activate it in the app under **Observability → License**, or with `POST /api/license { "key": "KRL1.…" }`. `DELETE /api/license` removes it.
+- Pricing copy draft: `docs/pricing.md`.
+
 ## What you get
 
 - **Bots** — name, emoji avatar, accent color, role, persona prompt, provider, model, temperature, and a tools switch. Each bot gets a private DM plus its own folder of Markdown memory.
@@ -130,6 +141,7 @@ app/
 | `GET/POST /api/connectors`, `PATCH/DELETE /api/connectors/:id` | connector CRUD (tokens are masked in responses) |
 | `POST /api/connectors/:id/test` | call the connector once and report the HTTP status |
 | `GET /api/audit?limit=` | recent tool activity |
+| `GET /api/license`, `POST /api/license`, `DELETE /api/license` | license status, activate a key, remove it (includes usage counters) |
 | `GET /api/backup`, `POST /api/backup/restore` | full workspace export / restore |
 | `POST /api/workspace/reorder` | persist sidebar ordering |
 

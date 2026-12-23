@@ -19,6 +19,7 @@ import type {
   Bot,
   Bootstrap,
   Connector,
+  LicenseState,
   McpServer,
   McpToolInfo,
   ObservabilityStats,
@@ -1304,10 +1305,14 @@ export function ObservabilityModal({
   boot: Bootstrap;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<"audit" | "stats">("audit");
+  const [view, setView] = useState<"audit" | "stats" | "license">("audit");
   const [stats, setStats] = useState<ObservabilityStats | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [licenseState, setLicenseState] = useState<LicenseState | null>(null);
+  const [licenseKey, setLicenseKey] = useState("");
+  const [licenseBusy, setLicenseBusy] = useState(false);
+  const [licenseError, setLicenseError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -1325,6 +1330,22 @@ export function ObservabilityModal({
       cancelled = true;
     };
   }, [boot]);
+
+  useEffect(() => {
+    if (view !== "license" || licenseState) return;
+    let cancelled = false;
+    api
+      .license()
+      .then((result) => {
+        if (!cancelled) setLicenseState(result);
+      })
+      .catch((err) => {
+        if (!cancelled) setLicenseError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, licenseState]);
 
   useEffect(() => {
     if (view !== "audit") return;
@@ -1360,6 +1381,13 @@ export function ObservabilityModal({
             onClick={() => setView("stats")}
           >
             Statistics
+          </button>
+          <button
+            type="button"
+            className={`observability-tab ${view === "license" ? "active" : ""}`}
+            onClick={() => setView("license")}
+          >
+            License
           </button>
         </div>
 
@@ -1406,9 +1434,107 @@ export function ObservabilityModal({
             </div>
           </div>
         )}
+
+        {view === "license" && (
+          <div className="observability-license">
+            {licenseError && <ErrorLine>{licenseError}</ErrorLine>}
+            {!licenseState && !licenseError && <p className="muted">Loading license…</p>}
+            {licenseState && (
+              <>
+                <div className="observability-stats-grid">
+                  <div className="observability-stat-box">
+                    <strong>Plan</strong> {licenseState.entitlements.tier}
+                    {licenseState.license.valid ? "" : " (inactive)"}
+                  </div>
+                  <div className="observability-stat-box">
+                    <strong>Bots</strong> {limitLabel(licenseState.usage.bots, licenseState.entitlements.maxBots)}
+                  </div>
+                  <div className="observability-stat-box">
+                    <strong>Workspaces</strong>{" "}
+                    {limitLabel(licenseState.usage.workspaces, licenseState.entitlements.maxWorkspaces)}
+                  </div>
+                  <div className="observability-stat-box">
+                    <strong>Custom tools</strong>{" "}
+                    {licenseState.entitlements.customTools ? `yes (${licenseState.usage.tools})` : "locked"}
+                  </div>
+                  <div className="observability-stat-box">
+                    <strong>Seats</strong> {licenseState.entitlements.seats}
+                  </div>
+                  <div className="observability-stat-box">
+                    <strong>Expires</strong>{" "}
+                    {licenseState.license.expiresAt
+                      ? new Date(licenseState.license.expiresAt).toLocaleDateString()
+                      : "never"}
+                  </div>
+                </div>
+                {licenseState.license.email && (
+                  <p className="muted">Licensed to {licenseState.license.email}</p>
+                )}
+                {!licenseState.license.valid && licenseState.license.reason && (
+                  <p className="muted">{licenseState.license.reason}</p>
+                )}
+                <div className="form-group">
+                  <label>License key</label>
+                  <textarea
+                    rows={3}
+                    value={licenseKey}
+                    onChange={(e) => setLicenseKey(e.target.value)}
+                    placeholder="KRL1.…"
+                  />
+                </div>
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={licenseBusy || !licenseKey.trim()}
+                    onClick={async () => {
+                      setLicenseBusy(true);
+                      setLicenseError(null);
+                      try {
+                        const next = await api.activateLicense(licenseKey.trim());
+                        setLicenseState(next);
+                        setLicenseKey("");
+                      } catch (err) {
+                        setLicenseError(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        setLicenseBusy(false);
+                      }
+                    }}
+                  >
+                    Activate
+                  </button>
+                  {licenseState.license.keyStored && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={licenseBusy}
+                      onClick={async () => {
+                        setLicenseBusy(true);
+                        setLicenseError(null);
+                        try {
+                          setLicenseState(await api.removeLicense());
+                        } catch (err) {
+                          setLicenseError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setLicenseBusy(false);
+                        }
+                      }}
+                    >
+                      Remove key
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   );
+}
+
+function limitLabel(used: number, max: number | null): string {
+  return `${used} / ${max === null ? "∞" : max}`;
 }
 
 

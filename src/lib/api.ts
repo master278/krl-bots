@@ -1,6 +1,7 @@
 import type {
   AuditEntry,
   Bot,
+  LicenseState,
   ObservabilityStats,
   Tool,
   BotFiles,
@@ -251,6 +252,13 @@ export const api = {
     request<{ ok: boolean }>(`/api/tools/${id(toolId)}`, { method: "DELETE" }),
 
   observabilityStats: () => request<ObservabilityStats>("/api/observability/stats"),
+
+  license: () => request<LicenseState>("/api/license"),
+
+  activateLicense: (key: string) =>
+    request<LicenseState>("/api/license", { method: "POST", body: JSON.stringify({ key }) }),
+
+  removeLicense: () => request<LicenseState>("/api/license", { method: "DELETE" }),
 
   observabilityAudit: (limit = 100) =>
     request<{ audit: AuditEntry[]; total: number }>(`/api/observability/audit?limit=${limit}`),
