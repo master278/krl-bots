@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KRL BOTS — Local Multi-Agent Workspace</title>
+<meta name="description" content="Your agents. Your data. Your machine. A local, multi-agent AI workspace with plugin tools, audit trail, and PWA installability. Bring your own keys — no inference metering." />
+<meta name="theme-color" content="#07080b" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #07080b;
+    --bg-elevated: #0b0d12;
+    --panel: #0d0f15;
+    --panel-2: #11141c;
+    --line: #1d222d;
+    --line-strong: #2a3140;
+    --text: #e9edf3;
+    --text-soft: #c3cad6;
+    --muted: #8b94a5;
+    --muted-dim: #69717f;
+    --lime: #c8f85a;
+    --lime-soft: rgba(200, 248, 90, 0.14);
+    --violet: #8b7cff;
+    --violet-soft: rgba(139, 124, 255, 0.14);
+    --amber: #facc15;
+    --red: #fb7185;
+    --green: #5ee0a0;
+    --radius: 16px;
+    --radius-sm: 10px;
+    --font: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body, #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    line-height: 1.55;
+    overflow-x: hidden;
+  }
+
+  a { color: var(--lime); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .container { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+
+  /* Hero */
+  .hero {
+    padding: 72px 24px 96px;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--lime);
+    padding: 6px 12px;
+    border: 1px solid rgba(200, 248, 90, 0.25);
+    border-radius: 999px;
+    background: var(--lime-soft);
+    margin-bottom: 24px;
+  }
+  .hero h1 {
+    font-size: clamp(40px, 6vw, 64px);
+    line-height: 1.1;
+    margin: 0 0 20px;
+    letter-spacing: -0.02em;
+  }
+  .hero h1 span { color: var(--lime); }
+  .hero p.lead {
+    font-size: clamp(17px, 2vw, 21px);
+    color: var(--text-soft);
+    max-width: 620px;
+    margin: 0 0 32px;
+    line-height: 1.7;
+  }
+
+  .hero-buttons {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 12px 24px;
+    font: 600 14px var(--font);
+    cursor: pointer;
+    transition: transform 0.1s, opacity 0.1s;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary {
+    background: var(--lime);
+    color: #101408;
+    border-color: var(--lime);
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--line-strong);
+  }
+  .btn:hover { filter: brightness(1.08); }
+
+  .hero-stats {
+    margin-top: 48px;
+    display: flex;
+    gap: 32px;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--line);
+    padding-top: 32px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .hero-stats b { color: var(--text); font-size: 18px; }
+
+  /* Features */
+  .section { padding: 96px 24px; }
+  .section-head {
+    text-align: center;
+    max-width: 600px;
+    margin: 0 auto 64px;
+  }
+  .section-head h2 {
+    font-size: clamp(28px, 4vw, 40px);
+    margin: 0 0 16px;
+    letter-spacing: -0.02em;
+  }
+  .section-head p { color: var(--text-soft); font-size: 16px; margin: 0; }
+
+  .features-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 24px;
+  }
+  .feature-card {
+    padding: 28px 24px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+  }
+  .feature-card .icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    margin-bottom: 20px;
+    color: var(--lime);
+  }
+  .feature-card h3 { margin: 0 0 12px; font-size: 17px; }
+  .feature-card p { margin: 0; color: var(--text-soft); font-size: 14px; }
+
+  /* Pricing */
+  .pricing-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 20px;
+    max-width: 900px;
+    margin: 0 auto;
+  }
+  .price-card {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    padding: 36px 24px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .price-card.featured {
+    border-color: var(--lime);
+    background: rgba(200, 248, 90, 0.06);
+    z-index: 2;
+  }
+  .price-card.featured::before {
+    content: "Most popular";
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    transform: translateX(-50%);
+    font: 700 10px var(--font);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--lime);
+    padding: 2px 10px;
+    border: 1px solid var(--lime);
+    border-radius: 999px;
+    background: var(--bg);
+  }
+  .price-card h3 { margin: 0 0 8px; font-size: 18px; }
+  .price-card .price {
+    font: 700 34px var(--font);
+    line-height: 1.1;
+    margin: 0 0 6px;
+    letter-spacing: -0.02em;
+  }
+  .price-card .price span { font: 400 16px var(--font); color: var(--muted); }
+  .price-card p { color: var(--text-soft); font-size: 14px; margin: 0 0 24px; }
+  .price-card .trial {
+    font: 600 12px var(--font);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--lime);
+    padding: 4px 10px;
+    border: 1px solid rgba(200, 248, 90, 0.25);
+    border-radius: 999px;
+    background: var(--lime-soft);
+    display: inline-block;
+    margin-bottom: 20px;
+  }
+  .price-card ul {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 28px;
+    flex: 1;
+  }
+  .price-card li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13.5px;
+    color: var(--text-soft);
+    margin-bottom: 10px;
+  }
+  .price-card li .check { color: var(--green); font-size: 12px; }
+  .price-card li .x { color: var(--muted-dim); font-size: 12px; }
+  .price-card .btn {
+    width: 100%;
+    justify-content: center;
+    background: var(--panel-2);
+    border-color: var(--line-strong);
+    color: var(--text);
+  }
+  .price-card.featured .btn {
+    background: var(--lime);
+    color: #101408;
+    border-color: var(--lime);
+  }
+
+  /* CTA */
+  .cta {
+    padding: 96px 24px;
+    text-align: center;
+    border-top: 1px solid var(--line);
+  }
+  .cta h2 { font-size: clamp(28px, 4vw, 40px); margin: 0 0 16px; letter-spacing: -0.02em; }
+  .cta p { color: var(--text-soft); margin: 0 0 32px; font-size: 17px; }
+  .cta-links { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+  /* Footer */
+  footer {
+    padding: 56px 24px 32px;
+    border-top: 1px solid var(--line);
+    color: var(--muted-dim);
+    font-size: 12px;
+    text-align: center;
+  }
+  footer .links { margin-bottom: 20px; }
+  footer .links a { color: var(--muted); margin: 0 12px; font-size: 12px; }
+  footer .links a:hover { color: var(--text); }
+
+  /* Responsive */
+  @media (max-width: 760px) {
+    .hero-stats { flex-direction: column; gap: 16px; align-items: flex-start; }
+    .hero-stats div { width: 100%; }
+    .price-card { padding: 28px 20px; }
+  }
+
+  /* Fade in */
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .animate-fade { animation: fadeUp 0.6s ease both; }
+</style>
+</head>
+<body>
+
+<!-- Hero -->
+<section class="hero">
+  <div class="container">
+    <div class="badge">· Local-first · Multi-agent · PWA-installable</div>
+    <h1><span>KRL BOTS</span><br />Your agents. Your data.<br />Your machine.</h1>
+    <p class="lead">
+      A local, self-hosted AI workspace that runs on <strong>your</strong> computer — not someone else's cloud.
+      Bring your own model keys, run approved shell/file/fetch tools, share rooms between bots, and keep every
+      conversation in a local SQLite database. Works fully offline as an installable PWA.
+    </p>
+    <div class="hero-buttons">
+      <a class="btn btn-primary" href="/#install" onclick="gtag('event','click',{'event_category':'cta','event_label':'install'})">Install KRL BOTS</a>
+      <a class="btn btn-ghost" href="#pricing">View pricing</a>
+    </div>
+    <div class="hero-stats animate-fade" style="animation-delay:0.1s;">
+      <div><b>3</b> seeded bots</div>
+      <div><b>Unlimited</b> rooms</div>
+      <div><b>0%</b> inference metering</div>
+      <div><b>100%</b> local data</div>
+    </div>
+  </div>
+</section>
+
+<!-- Features -->
+<section class="section">
+  <div class="container">
+    <div class="section-head">
+      <h2>Built for teams that run agents daily</h2>
+      <p>Everything you need to plan, build, and critique — with your bots, in your workspace.</p>
+    </div>
+    <div class="features-grid">
+      <div class="feature-card animate-fade">
+        <div class="icon">🤖</div>
+        <h3>Multi-agent rooms</h3>
+        <p>Launch rooms where multiple bots collaborate. Bots reply only when @mentioned, and every room shares a persistent NOTES.md.</p>
+      </div>
+      <div class="feature-card animate-fade" style="animation-delay:0.1s;">
+        <div class="icon">🔌</div>
+        <h3>Plugin tool system</h3>
+        <p>Declare custom plugin tools stored per-workspace in SQLite. They appear in the LLM toolset and run only after your approval.</p>
+      </div>
+      <div class="feature-card animate-fade" style="animation-delay:0.2s;">
+        <div class="icon">📋</div>
+        <h3>Approval-gated execution</h3>
+        <p>Every tool call shows the exact command and risk note. Nothing runs until you press Approve — every action is audited.</p>
+      </div>
+      <div class="feature-card animate-fade" style="animation-delay:0.3s;">
+        <div class="icon">💾</div>
+        <h3>Local-first memory</h3>
+        <p>Each bot owns AGENTS.md and MEMORY.md on disk. Auto-consolidation keeps context bounded without losing the thread.</p>
+      </div>
+      <div class="feature-card animate-fade" style="animation-delay:0.4s;">
+        <div class="icon">🔒</div>
+        <h3>Bring your own keys</h3>
+        <p>We never meter your tokens or resell inference. You connect OpenAI, Anthropic, Groq, Ollama, or any OpenAI-compatible provider.</p>
+      </div>
+      <div class="feature-card animate-fade" style="animation-delay:0.5s;">
+        <div class="icon">📱</div>
+        <h3>PWA & desktop</h3>
+        <p>Install as a standalone app from any browser, or run the native Electron desktop shell with per-workspace data directories.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Pricing -->
+<section class="section" id="pricing" style="background: var(--bg-elevated);">
+  <div class="container">
+    <div class="section-head">
+      <h2>Simple, honest pricing</h2>
+      <p>Start free with a 7-day Pro trial. You bring your own AI keys — we never meter your tokens.</p>
+    </div>
+    <div class="pricing-grid">
+      <div class="price-card animate-fade">
+        <h3>Free</h3>
+        <div class="trial">7-day Pro trial</div>
+        <div class="price">$0<span>/mo</span></div>
+        <p>Try the full multi-agent workspace.</p>
+        <ul>
+          <li><span class="check">✓</span>1 workspace</li>
+          <li><span class="check">✓</span>Up to 3 bots</li>
+          <li><span class="check">✓</span>Built-in tools (shell, files, fetch, MCP)</li>
+          <li><span class="check">✓</span>Rooms & shared memory</li>
+          <li><span class="check">✓</span>7-day audit history</li>
+          <li><span class="x">✗</span>Custom plugin tools</li>
+          <li><span class="x">✗</span>Team seats</li>
+        </ul>
+        <a class="btn" href="https://krl-bots.onrender.com/?token=c03c4097e7acb64138fe2b222266c6dbe97dd44352f82173" target="_blank" rel="noopener">Get started free</a>
+      </div>
+      <div class="price-card featured animate-fade">
+        <h3>Pro</h3>
+        <div class="price">$15<span>/mo</span></div>
+        <p>For people who run agents every day.</p>
+        <ul>
+          <li><span class="check">✓</span>Everything in Free</li>
+          <li><span class="check">✓</span>Up to 10 workspaces</li>
+          <li><span class="check">✓</span>Up to 50 bots</li>
+          <li><span class="check">✓</span>Custom plugin tools</li>
+          <li><span class="check">✓</span>Unlimited MCP servers & connectors</li>
+          <li><span class="check">✓</span>90-day audit trail + stats</li>
+          <li><span class="check">✓</span>Scheduled cron jobs</li>
+        </ul>
+        <a class="btn" href="https://sandbox.polar.sh/checkout/polar_c_lwac6fLOyW2XQaKWL489Kd1uMaHucWPjd77EJ3r8stO" target="_blank" rel="noopener">Start Pro trial</a>
+        <p style="font-size:12px;color:var(--muted-dim);margin-top:12px;">Powered by Polar.sh · VAT handled</p>
+      </div>
+      <div class="price-card animate-fade">
+        <h3>Team</h3>
+        <div class="price">$18<span>/seat /mo</span></div>
+        <p>For small teams that share a brain.</p>
+        <ul>
+          <li><span class="check">✓</span>Everything in Pro</li>
+          <li><span class="check">✓</span>Shared workspaces across machines</li>
+          <li><span class="check">✓</span>Room roles & per-seat visibility</li>
+          <li><span class="check">✓</span>1-year audit retention + export</li>
+          <li><span class="check">✓</span>Central admin console</li>
+          <li><span class="check">✓</span>Priority support</li>
+          <li><span class="x">✗</span>Self-hosted (Enterprise)</li>
+        </ul>
+        <a class="btn" href="mailto:seketemotsoeneng@gmail.com?subject=KRL%20BOTS%20Team%20License" target="_blank" rel="noopener">Contact us</a>
+      </div>
+      <div class="price-card animate-fade">
+        <h3>Enterprise</h3>
+        <div class="price">Custom<span>/yr</span></div>
+        <p>Air-gapped deployment for organizations.</p>
+        <ul>
+          <li><span class="check">✓</span>Everything in Team</li>
+          <li><span class="check">✓</span>Self-hosted, air-gapped</li>
+          <li><span class="check">✓</span>SSO & license management</li>
+          <li><span class="check">✓</span>Unlimited seats</li>
+          <li><span class="check">✓</span>Security review + DPA</li>
+          <li><span class="check">✓</span>Onboarding & migration</li>
+          <li><span class="x">✗</span>—</li>
+        </ul>
+        <a class="btn" href="mailto:seketemotsoeneng@gmail.com?subject=KRL%20BOTS%20Enterprise" target="_blank" rel="noopener">Talk to us</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CTA -->
+<section class="cta animate-fade">
+  <div class="container">
+    <h2>Ready to run agents on your machine?</h2>
+    <p>Download the desktop app or install the PWA from any browser. Your data never leaves your computer.</p>
+    <div class="cta-links">
+      <a class="btn btn-primary" href="https://krl-bots.onrender.com/?token=c03c4097e7acb64138fe2b222266c6dbe97dd44352f82173" target="_blank" rel="noopener">Open the app</a>
+      <a class="btn btn-ghost" href="https://github.com/master278/krl-bots" target="_blank" rel="noopener">View on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <div class="links">
+      <a href="#pricing">Pricing</a>
+      <a href="https://github.com/master278/krl-bots" target="_blank" rel="noopener">GitHub</a>
+      <a href="mailto:seketemotsoeneng@gmail.com">Contact</a>
+      <a href="#privacy">Privacy</a>
+    </div>
+    <div>KRL BOTS · Local multi-agent workspace · Built in South Africa</div>
+  </div>
+</footer>
+
+<script>
+  // Simple PWA install prompt detection
+  let deferredPrompt;
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    const btn = document.querySelector('a.btn-primary');
+    if (btn) {
+      btn.textContent = "Install KRL BOTS";
+      btn.addEventListener("click", async () => {
+        deferredPrompt.prompt();
+        const result = await deferredPrompt.userChoice;
+        if (result.outcome === "accepted") deferredPrompt = null;
+      });
+    }
+  });
+</script>
+</body>
+</html>
