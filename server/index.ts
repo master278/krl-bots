@@ -1356,6 +1356,30 @@ app.post("/api/checkout-link/success-url", async (req, res) => {
   res.status(result.ok ? 200 : 400).json(result);
 });
 
+app.get("/api/checkout-links", async (_req, res) => {
+  const token = process.env.POLAR_ACCESS_TOKEN;
+  if (!token) {
+    res.status(400).json({ error: "Polar is not configured on this deployment." });
+    return;
+  }
+  const base = (process.env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "");
+  try {
+    const response = await fetch(`${base}/v1/checkout-links?limit=100`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      res.status(response.status).json({ error: `Polar returned ${response.status}: ${text.slice(0, 200)}` });
+      return;
+    }
+    const data = (await response.json()) as { items?: Array<{ id: string; label?: string; status?: string; success_url?: string }> };
+    const items = data.items ?? [];
+    res.json({ items: items.map((it) => ({ id: it.id, label: it.label, status: it.status, success_url: it.success_url })) });
+  } catch {
+    res.status(500).json({ error: "Polar could not be reached." });
+  }
+});
+
 app.get("/api/license", (_req, res) => {
   res.json(licensePayload());
 });
