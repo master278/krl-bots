@@ -51,7 +51,7 @@ import {
   usageSummary,
   verifyLicenseKey
 } from "./license";
-import { checkoutPage, issueKeyForPolarCheckout, issueKeyForSession, paymentLink, polarConfigured, stripeConfigured } from "./checkout";
+import { checkoutPage, issueKeyForPolarCheckout, issueKeyForSession, paymentLink, polarConfigured, stripeConfigured, updatePolarCheckoutLinkSuccessUrl } from "./checkout";
 import { clearMcpCache, discoverMcpTools, mcpSignature } from "./mcp";
 import { addSseClient, broadcast, clientCount, heartbeat } from "./events";
 import { decryptBackup, encryptBackup, isEncryptedBackup, tokenMatches, validateBackup } from "./backup";
@@ -1344,6 +1344,16 @@ app.get("/checkout/success", async (req, res) => {
       ? await issueKeyForSession(sessionId)
       : { ok: false, reason: "Missing checkout id. Open this page from your purchase confirmation link." };
   res.status(result.ok ? 200 : 400).type("html").send(checkoutPage(result));
+});
+
+app.post("/api/checkout-link/success-url", async (req, res) => {
+  const { linkId, successUrl } = req.body ?? {};
+  if (!linkId || !successUrl) {
+    res.status(400).json({ error: "linkId and successUrl are required." });
+    return;
+  }
+  const result = await updatePolarCheckoutLinkSuccessUrl(linkId, successUrl);
+  res.status(result.ok ? 200 : 400).json(result);
 });
 
 app.get("/api/license", (_req, res) => {

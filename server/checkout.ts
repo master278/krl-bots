@@ -130,6 +130,32 @@ function existingKey(idempotencyKey: string): CheckoutResult | null {
  * Polar: verify a checkout session and issue its key.
  * `deps` lets tests inject fetch and the signing key.
  */
+export async function updatePolarCheckoutLinkSuccessUrl(
+  linkId: string,
+  successUrl: string,
+  deps: { fetchFn?: typeof fetch } = {}
+): Promise<{ ok: boolean; reason?: string }> {
+  const token = process.env.POLAR_ACCESS_TOKEN;
+  if (!token) {
+    return { ok: false, reason: "Polar is not configured on this deployment." };
+  }
+  const base = (process.env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "");
+  const fetchFn = deps.fetchFn ?? fetch;
+  try {
+    const response = await fetchFn(`${base}/v1/checkout-links/${encodeURIComponent(linkId)}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ success_url: successUrl })
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      return { ok: false, reason: `Polar returned ${response.status}: ${text.slice(0, 200)}` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: "Polar could not be reached. Try again in a minute." };
+  }
+}
 export async function issueKeyForPolarCheckout(
   checkoutId: string,
   deps: { fetchFn?: typeof fetch; privateKey?: string; now?: number } = {}
