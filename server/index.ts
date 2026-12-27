@@ -154,8 +154,19 @@ app.use((req, res, next) => {
     next();
     return;
   }
-  // The Stripe checkout success page is opened by buyers who have no app token.
-  if (req.path.startsWith("/checkout/")) {
+  // Public pages and PWA assets require no token.
+  const publicPaths = [
+    "/checkout/",
+    "/landing.html",
+    "/manifest.json",
+    "/sw.js",
+    "/icon.svg",
+    "/icon-192.png",
+    "/icon-512.png",
+    "/favicon.ico",
+    "/api/health",
+  ];
+  if (publicPaths.some((p) => req.path === p || req.path.startsWith(p))) {
     next();
     return;
   }
