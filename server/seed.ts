@@ -225,6 +225,7 @@ export function createSeedDatabase(): Database {
     audit: [],
     workspaces: [],
     tools: [],
+    users: [],
     marketplaceProducts: [],
     marketplacePurchases: [],
     marketplaceProductReviews: [],

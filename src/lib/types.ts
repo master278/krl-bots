@@ -318,6 +318,13 @@ export interface RoomFiles {
   path: string;
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  role: string;
+}
+
 export type MarketplaceCategory =
   | 'ai-agent'
   | 'specialist-prompt'

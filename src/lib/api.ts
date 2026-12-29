@@ -1,7 +1,9 @@
 import type {
   AuditEntry,
+  AuthUser,
   Bot,
   LicenseState,
+  MarketplaceCategory,
   MarketplaceProduct,
   MarketplacePurchase,
   MarketplacePayout,
@@ -33,14 +35,90 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+const AUTH_TOKEN_KEY = "krl-bots:auth-token";
+const AUTH_REFRESH_KEY = "krl-bots:auth-refresh";
+
+export function getAuthToken(): string {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function getRefreshToken(): string {
+  try {
+    return localStorage.getItem(AUTH_REFRESH_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAuthSession(session: { token: string; refreshToken: string } | null): void {
+  try {
+    if (session) {
+      localStorage.setItem(AUTH_TOKEN_KEY, session.token);
+      localStorage.setItem(AUTH_REFRESH_KEY, session.refreshToken);
+    } else {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem(AUTH_REFRESH_KEY);
+    }
+  } catch {
+    // storage unavailable (private mode); session stays in-memory for this request only
+  }
+}
+
+let refreshPromise: Promise<boolean> | null = null;
+
+async function refreshAccessToken(): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return false;
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const response = await fetch("/api/auth/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken })
+        });
+        if (!response.ok) {
+          setAuthSession(null);
+          return false;
+        }
+        const payload = (await response.json()) as { accessToken?: string; refreshToken?: string };
+        if (!payload.accessToken || !payload.refreshToken) return false;
+        setAuthSession({ token: payload.accessToken, refreshToken: payload.refreshToken });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, allowRefresh = true): Promise<T> {
+  const token = getAuthToken();
   const response = await fetch(path, {
     ...init,
     headers: {
       ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init.headers ?? {})
     }
   });
+
+  if (
+    response.status === 401 &&
+    allowRefresh &&
+    !path.startsWith("/api/auth/") &&
+    Boolean(getRefreshToken()) &&
+    (await refreshAccessToken())
+  ) {
+    return request<T>(path, init, false);
+  }
 
   const isJson = (response.headers.get("content-type") ?? "").includes("application/json");
   const payload = isJson ? await response.json() : await response.text();
@@ -256,11 +334,52 @@ export const api = {
   deleteTool: (toolId: string) =>
     request<{ ok: boolean }>(`/api/tools/${id(toolId)}`, { method: "DELETE" }),
 
-  marketplaceProducts: () =>
-    request<{ tools: MarketplaceProduct[] }>("/api/marketplace/products"),
+  authRegister: (input: { email: string; password: string; displayName: string; role?: "buyer" | "seller" }) =>
+    request<{ user: AuthUser; token: string; refreshToken: string }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
 
-  deleteProduct: (toolId: string) =>
-    request<{ ok: boolean }>(`/api/marketplace/products/${id(toolId)}`, { method: "DELETE" }),
+  authLogin: (input: { email: string; password: string }) =>
+    request<{ user: AuthUser; token: string; refreshToken: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
+
+  authMe: () => request<{ user: AuthUser }>("/api/auth/me"),
+
+  authLogout: async () => {
+    const refreshToken = getRefreshToken();
+    try {
+      await request<{ ok: boolean }>("/api/auth/logout", {
+        method: "POST",
+        body: JSON.stringify({ refreshToken })
+      });
+    } catch {
+      // Local logout still succeeds if the server is unreachable.
+    }
+    setAuthSession(null);
+  },
+
+  marketplaceProducts: () =>
+    request<{ products: MarketplaceProduct[] }>("/api/marketplace/products"),
+
+  createProduct: (input: {
+    name: string;
+    description: string;
+    category: MarketplaceCategory;
+    priceCents: number;
+    currency?: string;
+    version?: string;
+    fullDescription?: string;
+  }) =>
+    request<{ product: MarketplaceProduct }>("/api/marketplace/products", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
+
+  deleteProduct: (productId: string) =>
+    request<{ ok: boolean }>(`/api/marketplace/products/${id(productId)}`, { method: "DELETE" }),
 
   updateProduct: (productId: string, patch: Partial<MarketplaceProduct>) =>
     request<{ product: MarketplaceProduct }>(
@@ -270,7 +389,6 @@ export const api = {
 
   registerSeller: (input: {
     displayName: string;
-    username: string;
     email: string;
     country?: string;
     businessName?: string;
@@ -281,6 +399,34 @@ export const api = {
   }),
 
   sellerProfile: () => request<{ seller: SellerProfile }>("/api/marketplace/sellers/me"),
+
+  sellerProducts: () => request<{ products: MarketplaceProduct[] }>("/api/marketplace/sellers/me/products"),
+
+  myPurchases: () => request<{ purchases: MarketplacePurchase[] }>("/api/marketplace/purchases/me"),
+
+  adminProducts: () => request<{ products: MarketplaceProduct[] }>("/api/marketplace/admin/products"),
+
+  adminUpdateProductStatus: (productId: string, status: MarketplaceProduct["status"], reason?: string) =>
+    request<{ product: MarketplaceProduct }>(`/api/marketplace/admin/products/${id(productId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, reason })
+    }),
+
+  adminSellers: () => request<{ sellers: SellerProfile[] }>("/api/marketplace/admin/sellers"),
+
+  adminUpdateSellerStatus: (sellerId: string, status: SellerProfile["status"], reason?: string) =>
+    request<{ seller: SellerProfile }>(`/api/marketplace/admin/sellers/${id(sellerId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, reason })
+    }),
+
+  adminPayouts: () => request<{ payouts: MarketplacePayout[] }>("/api/marketplace/admin/payouts"),
+
+  adminUpdatePayoutStatus: (payoutId: string, status: MarketplacePayout["status"], paymentReference?: string) =>
+    request<{ payout: MarketplacePayout }>(`/api/marketplace/admin/payouts/${id(payoutId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, paymentReference })
+    }),
 
   observabilityStats: () => request<ObservabilityStats>("/api/observability/stats"),
 
@@ -303,15 +449,11 @@ export const api = {
     request<{ schedule: Schedule }>(`/api/schedules/${id(scheduleId)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteSchedule: (scheduleId: string) => request<{ ok: boolean }>(`/api/schedules/${id(scheduleId)}`, { method: "DELETE" }),
 
-  createPurchase: (input: {
-    productId: string;
-    buyerId: string;
-    buyerName: string;
-    buyerEmail: string;
-  }) => request<{ purchase: MarketplacePurchase }>("/api/marketplace/purchases", {
-    method: "POST",
-    body: JSON.stringify(input)
-  }),
+  createPurchase: (input: { productId: string; checkoutSessionId?: string }) =>
+    request<{ purchase: MarketplacePurchase; alreadyProcessed?: boolean }>("/api/marketplace/purchases", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
 
   runSchedule: (scheduleId: string) =>
     request<{ ok: boolean }>(`/api/schedules/${id(scheduleId)}/run`, { method: "POST", body: JSON.stringify({}) }),
@@ -350,6 +492,7 @@ export const api = {
     purchaseId?: string;
     workspaceId?: string;
     productId?: string;
+    approved?: boolean;
   }) => request<{ installedProduct: InstalledProduct }>("/api/marketplace/packages/import", {
     method: "POST",
     body: JSON.stringify(input)

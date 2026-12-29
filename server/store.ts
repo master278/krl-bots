@@ -20,6 +20,7 @@ import type {
   Schedule,
   SellerProfile,
   Tool,
+  User,
   Workspace
 } from "./types";
 import { DB_PATH, LEGACY_SQLITE_PATH, SQLITE_PATH, ensureDataDirs } from "./paths";
@@ -288,6 +289,7 @@ function emptyDatabase(): Database {
     audit: [],
     workspaces: [],
     tools: [],
+    users: [],
     marketplaceProducts: [],
     marketplacePurchases: [],
     marketplaceProductReviews: [],
@@ -341,6 +343,9 @@ function loadFromSqlite(db: SqliteDatabase): Database | null {
           break;
         case "tools":
           data.tools.push(item as Tool);
+          break;
+        case "users":
+          data.users.push(item as User);
           break;
         case "marketplaceProducts":
           data.marketplaceProducts.push(item as MarketplaceProduct);
@@ -402,6 +407,7 @@ function snapshotItems(data: Database): Map<string, string> {
   for (const entry of data.audit) add("audit", entry.id, entry);
   for (const ws of data.workspaces) add("workspaces", ws.id, ws);
   for (const ws of data.tools) add("tools", ws.id, ws);
+  for (const user of data.users) add("users", user.id, user);
   for (const tool of data.marketplaceProducts) add("marketplaceProducts", tool.id, tool);
   for (const tool of data.marketplacePurchases) add("marketplacePurchases", tool.id, tool);
   for (const tool of data.marketplaceProductReviews) add("marketplaceProductReviews", tool.id, tool);
@@ -566,6 +572,11 @@ function normalise(db: Database): Database {
   }));
   db.summaries = db.summaries && typeof db.summaries === "object" ? db.summaries : {};
   db.audit = Array.isArray(db.audit) ? db.audit.slice(-300) : [];
+  db.users = (Array.isArray(db.users) ? db.users : []).map((user) => ({
+    ...user,
+    usedRefreshTokenJtis: Array.isArray(user.usedRefreshTokenJtis) ? user.usedRefreshTokenJtis : [],
+    refreshTokenVersion: typeof user.refreshTokenVersion === "number" ? user.refreshTokenVersion : 0
+  }));
   db.marketplaceProducts = Array.isArray(db.marketplaceProducts) ? db.marketplaceProducts : [];
   db.marketplacePurchases = Array.isArray(db.marketplacePurchases) ? db.marketplacePurchases : [];
   db.marketplaceProductReviews = Array.isArray(db.marketplaceProductReviews) ? db.marketplaceProductReviews : [];

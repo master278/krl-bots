@@ -16,11 +16,14 @@ import {
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type {
   AuditEntry,
+  AuthUser,
   Bot,
   Bootstrap,
   Connector,
+  InstalledProduct,
   LicenseState,
   MarketplaceCategory,
+  MarketplacePayout,
   MarketplaceProduct,
   McpServer,
   McpToolInfo,
@@ -30,7 +33,7 @@ import type {
   SellerProfile,
   Tool
 } from "../lib/types";
-import { api } from "../lib/api";
+import { api, ApiError, getAuthToken, setAuthSession } from "../lib/api";
 import { Avatar } from "./Avatar";
 
 /* ------------------------------------------------------------------ */
@@ -1547,22 +1550,30 @@ export function ObservabilityModal({
 }
 
 /* ------------------------------------------------------------------ */
-/* Seller Registration                                                 */
+/* Seller Registration & Dashboard                                     */
 /* ------------------------------------------------------------------ */
 
-export function SellerRegistrationModal({
-  onClose,
-  onSaved
-}: {
-  onClose: () => void;
-  onSaved: (seller: SellerProfile) => void;
-}) {
+const MARKETPLACE_CATEGORY_OPTIONS: Array<{ id: MarketplaceCategory; label: string }> = [
+  { id: "ai-agent", label: "AI Agents" },
+  { id: "specialist-prompt", label: "Specialist Prompts" },
+  { id: "prompt-collection", label: "Prompt Collections" },
+  { id: "automation-workflow", label: "Automation Workflows" },
+  { id: "multi-agent-team", label: "Multi-Agent Teams" },
+  { id: "mcp-integration", label: "MCP Integrations" },
+  { id: "business-solution", label: "Business Solutions" },
+  { id: "developer-tool", label: "Developer Tools" }
+];
+
+function categoryLabel(id: string): string {
+  return MARKETPLACE_CATEGORY_OPTIONS.find((option) => option.id === id)?.label ?? id;
+}
+
+export function SellerRegistrationForm({ onSaved }: { onSaved: (seller: SellerProfile) => void }) {
   const [displayName, setDisplayName] = useState("");
-  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
+  const [country, setCountry] = useState("");
   const [businessName, setBusinessName] = useState("");
   const [businessDescription, setBusinessDescription] = useState("");
-  const [country, setCountry] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1573,14 +1584,12 @@ export function SellerRegistrationModal({
     try {
       const result = await api.registerSeller({
         displayName: displayName.trim(),
-        username: username.trim(),
         email: email.trim(),
         country: country.trim() || undefined,
         businessName: businessName.trim() || undefined,
         businessDescription: businessDescription.trim() || undefined
       });
       onSaved(result.seller);
-      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1589,235 +1598,296 @@ export function SellerRegistrationModal({
   }
 
   return (
-    <Modal title="Become a Seller" subtitle="Sell your custom tools, prompts, and agent configurations on the KRL BOTS marketplace" onClose={onClose} wide>
+    <form className="inline-form" onSubmit={submit}>
+      <div className="inline-form-head">
+        <strong>Become a seller</strong>
+      </div>
       {error && <ErrorLine>{error}</ErrorLine>}
-      <div className="form-group">
-        <label>Display Name</label>
-        <input
-          value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
-          placeholder="Your public seller name"
-          maxLength={200}
-          required
-        />
+      <div className="field-row">
+        <div className="field">
+          <label>Display name</label>
+          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your public seller name" maxLength={200} required />
+        </div>
+        <div className="field">
+          <label>Contact email</label>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" maxLength={255} required />
+        </div>
       </div>
-      <div className="form-group">
-        <label>Username</label>
-        <input
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder="Unique seller username"
-          maxLength={50}
-          required
-        />
+      <div className="field-row">
+        <div className="field">
+          <label>Country (optional)</label>
+          <input value={country} onChange={(e) => setCountry(e.target.value)} placeholder="e.g. ZA" maxLength={2} />
+        </div>
+        <div className="field">
+          <label>Business name (optional)</label>
+          <input value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="Optional business name" maxLength={200} />
+        </div>
       </div>
-      <div className="form-group">
-        <label>Contact Email</label>
-        <input
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          type="email"
-          placeholder="you@example.com"
-          required
-        />
+      <div className="field">
+        <label>Business description (optional)</label>
+        <textarea value={businessDescription} onChange={(e) => setBusinessDescription(e.target.value)} placeholder="Tell buyers about your business" rows={3} maxLength={1000} />
       </div>
-      <div className="form-group">
-        <label>Country</label>
-        <input
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          placeholder="e.g. ZA"
-          maxLength={2}
-        />
-      </div>
-      <div className="form-group">
-        <label>Business Name</label>
-        <input
-          value={businessName}
-          onChange={(e) => setBusinessName(e.target.value)}
-          placeholder="Optional business name"
-          maxLength={200}
-        />
-      </div>
-      <div className="form-group">
-        <label>Business Description</label>
-        <textarea
-          value={businessDescription}
-          onChange={(e) => setBusinessDescription(e.target.value)}
-          placeholder="Tell buyers about your business"
-          rows={3}
-          maxLength={1000}
-        />
-      </div>
-      <form onSubmit={submit} className="modal-actions">
-        <button type="button" className="btn btn-ghost" onClick={onClose}>
-          Cancel
+      <div className="inline-actions">
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !displayName.trim() || !email.trim()}>
+          {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />} Register as seller
         </button>
-        <button type="submit" className="btn btn-primary" disabled={busy || !displayName || !username || !email}>
-          {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-          Register as Seller
-        </button>
-      </form>
+      </div>
+    </form>
+  );
+}
+
+export function SellerRegistrationModal({
+  onClose,
+  onSaved
+}: {
+  onClose: () => void;
+  onSaved: (seller: SellerProfile) => void;
+}) {
+  return (
+    <Modal title="Become a Seller" subtitle="Sell configuration-only packages on the KRL BOTS marketplace" onClose={onClose} wide>
+      <SellerRegistrationForm
+        onSaved={(seller) => {
+          onSaved(seller);
+          onClose();
+        }}
+      />
     </Modal>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Seller Dashboard                                                 */
-/* ------------------------------------------------------------------ */
-
-export function SellerDashboardModal({
-  onClose
+function ProductForm({
+  product,
+  onCancel,
+  onSaved
 }: {
-  onClose: () => void;
+  product: MarketplaceProduct | null;
+  onCancel: () => void;
+  onSaved: () => void;
 }) {
-  const [seller, setSeller] = useState<SellerProfile | null>(null);
-  const [products, setProducts] = useState<MarketplaceProduct[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [name, setName] = useState(product?.name ?? "");
+  const [description, setDescription] = useState(product?.description ?? "");
+  const [category, setCategory] = useState<MarketplaceCategory>(product?.category ?? "ai-agent");
+  const [price, setPrice] = useState(product ? (product.priceCents / 100).toFixed(2) : "0.00");
+  const [version, setVersion] = useState(product?.version ?? "1.0.0");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [editingProduct, setEditingProduct] = useState<MarketplaceProduct | null>(null);
 
-  async function loadSeller() {
-    setLoading(true);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const parsedPrice = Number(price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setError("Price must be a non-negative number.");
+      return;
+    }
+    const priceCents = Math.round(parsedPrice * 100);
+    setBusy(true);
+    setError(null);
     try {
-      const result = await api.sellerProfile();
-      setSeller(result.seller);
+      const payload = { name: name.trim(), description: description.trim(), category, priceCents, version: version.trim() || "1.0.0" };
+      if (product) {
+        await api.updateProduct(product.id, payload);
+      } else {
+        await api.createProduct(payload);
+      }
+      onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="inline-form" onSubmit={submit}>
+      <div className="inline-form-head">
+        <strong>{product ? `Edit ${product.name}` : "New product"}</strong>
+        <button type="button" className="icon-btn" onClick={onCancel} aria-label="Cancel">
+          <X size={15} />
+        </button>
+      </div>
+      {error && <ErrorLine>{error}</ErrorLine>}
+      <div className="field-row">
+        <div className="field">
+          <label>Name</label>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Research Analyst Pack" maxLength={200} required />
+        </div>
+        <div className="field">
+          <label>Version</label>
+          <input value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" maxLength={30} />
+        </div>
+      </div>
+      <div className="field">
+        <label>Description</label>
+        <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={500} placeholder="What does this product do?" required />
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label>Category</label>
+          <select value={category} onChange={(e) => setCategory(e.target.value as MarketplaceCategory)}>
+            {MARKETPLACE_CATEGORY_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label>Price (USD, 0 = free)</label>
+          <input type="number" min={0} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+        </div>
+      </div>
+      <div className="inline-actions">
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !name.trim() || !description.trim()}>
+          {busy ? <Loader2 size={13} className="spin" /> : <Check size={13} />} {product ? "Save changes" : "Create product"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function SellerDashboardPanel() {
+  const [seller, setSeller] = useState<SellerProfile | null>(null);
+  const [products, setProducts] = useState<MarketplaceProduct[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [needsRegistration, setNeedsRegistration] = useState(false);
+  const [editing, setEditing] = useState<MarketplaceProduct | "new" | null>(null);
+
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      const profile = await api.sellerProfile();
+      setSeller(profile.seller);
+      setNeedsRegistration(false);
+      const listed = await api.sellerProducts();
+      setProducts(listed.products);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setNeedsRegistration(true);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadSeller();
+    void load();
   }, []);
 
+  async function remove(product: MarketplaceProduct) {
+    if (!window.confirm(`Delete product "${product.name}"? This cannot be undone.`)) return;
+    setError(null);
+    try {
+      await api.deleteProduct(product.id);
+      setProducts((current) => current.filter((item) => item.id !== product.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  if (loading && !seller && !needsRegistration) {
+    return (
+      <p className="muted">
+        <Loader2 size={13} className="spin" /> Loading seller profile…
+      </p>
+    );
+  }
+
+  if (needsRegistration) {
+    return (
+      <>
+        {error && <ErrorLine>{error}</ErrorLine>}
+        <SellerRegistrationForm
+          onSaved={(registered) => {
+            setSeller(registered);
+            setNeedsRegistration(false);
+            setProducts([]);
+          }}
+        />
+      </>
+    );
+  }
+
+  if (!seller) {
+    return error ? <ErrorLine>{error}</ErrorLine> : null;
+  }
+
   return (
-    <Modal title="Seller Dashboard" subtitle="Manage your custom tools and plugin listings" onClose={onClose} wide>
+    <div className="mp-seller">
       {error && <ErrorLine>{error}</ErrorLine>}
-      {!seller && !loading && <p className="muted">Loading seller profile…</p>}
-      {!seller && loading && <p className="muted">Loading…</p>}
-      {seller && (
-        <>
-          <div className="seller-header">
-            <div className="seller-info">
-              <h2>{seller.displayName}</h2>
-              <p className="muted">{seller.businessName || "No business name"}</p>
-              <p className="muted">{seller.contactEmail}</p>
-              <span className={`seller-status ${seller.status}`}>{seller.status}</span>
-            </div>
-            <div className="seller-stats">
-              <div className="seller-stat">
-                <strong>{seller.totalSales}</strong>
-                <span>Total Sales</span>
-              </div>
-              <div className="seller-stat">
-                <strong>{(seller.grossRevenueCents / 100).toFixed(2)}</strong>
-                <span>Gross Revenue</span>
-              </div>
-              <div className="seller-stat">
-                <strong>{(seller.netEarningsCents / 100).toFixed(2)}</strong>
-                <span>Net Earnings</span>
-              </div>
-              <div className="seller-stat">
-                <strong>{products.length}</strong>
-                <span>Products Listed</span>
-              </div>
-            </div>
-          </div>
-          <div className="seller-products">
-            <h3>Your Products</h3>
-            <div className="product-list">
-              {products.length === 0 && (
-                <p className="muted">No products listed yet. Create your first plugin tool to sell.</p>
-              )}
-              {products.map((tool) => (
-                <div key={tool.id} className="seller-product-row">
-                  <div className="product-info">
-                    <strong>{tool.name}</strong>
-                    <span className="product-price">${(tool.priceCents / 100).toFixed(2)}</span>
-                  </div>
-                  <div className="product-actions">
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
-                      setEditingProduct(tool);
-                    }}>
-                      Edit
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm danger-text" onClick={() => {
-                      if (window.confirm("Delete this product?")) {
-                        api.deleteProduct(tool.id).then(() => {
-                          setProducts(products.filter((p) => p.id !== tool.id));
-                        });
-                      }
-                    }}>
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="form-actions">
-            <button type="button" className="btn btn-primary" onClick={() => {}}>
-              <Plus size={15} /> Add Custom Tool
-            </button>
-          </div>
-          {editingProduct && (
-            <div className="product-edit-form">
-              <h4>Edit Product: {editingProduct.name}</h4>
-              <form>
-                <div className="form-group">
-                  <label>Name</label>
-                  <input
-                    type="text"
-                    value={editingProduct.name}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
-                    maxLength={200}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Description</label>
-                  <textarea
-                    value={editingProduct.description}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, description: e.target.value })}
-                    rows={3}
-                    maxLength={500}
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Category</label>
-                  <select
-                    value={editingProduct.category || "ai-agent"}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, category: e.target.value as MarketplaceCategory })}>
-                    <option value="ai-agent">AI Agent</option>
-                    <option value="specialist-prompt">Specialist Prompt</option>
-                    <option value="prompt-collection">Prompt Collection</option>
-                    <option value="automation-workflow">Automation Workflow</option>
-                    <option value="multi-agent-team">Multi-Agent Team</option>
-                    <option value="mcp-integration">MCP Integration</option>
-                    <option value="business-solution">Business Solution</option>
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label>Price (cents)</label>
-                  <input
-                    type="number"
-                    value={editingProduct.priceCents}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, priceCents: Number(e.target.value) })}
-                    min={0}
-                  />
-                </div>
-                <div className="form-actions">
-                  <button type="submit" className="btn btn-primary">Save Changes</button>
-                  <button type="button" className="btn btn-ghost" onClick={() => setEditingProduct(null)}>Cancel</button>
-                </div>
-              </form>
-            </div>
-          )}
-        </>
+      <div className="mp-seller-head">
+        <div>
+          <h4>{seller.displayName}</h4>
+          <p className="muted">{seller.businessName || "No business name"} · {seller.contactEmail}</p>
+          <span className={`mp-chip status-${seller.status}`}>{seller.status}</span>
+        </div>
+        <div className="mp-stats">
+          <div><strong>{seller.totalSales}</strong><span>Sales</span></div>
+          <div><strong>${(seller.grossRevenueCents / 100).toFixed(2)}</strong><span>Gross</span></div>
+          <div><strong>${(seller.netEarningsCents / 100).toFixed(2)}</strong><span>Net</span></div>
+          <div><strong>${(seller.availableBalanceCents / 100).toFixed(2)}</strong><span>Available</span></div>
+        </div>
+      </div>
+
+      <div className="modal-toolbar">
+        <div className="toolbar-note">{products.length} product{products.length === 1 ? "" : "s"} · {seller.commissionRate}% commission</div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing("new")}>
+          <Plus size={13} /> Add product
+        </button>
+      </div>
+
+      {editing !== null && (
+        <ProductForm
+          product={editing === "new" ? null : editing}
+          onCancel={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
       )}
+
+      {products.length === 0 && editing === null ? (
+        <p className="muted">No products listed yet. Add your first product to submit it for review.</p>
+      ) : (
+        <div className="mp-product-list">
+          {products.map((product) => (
+            <div key={product.id} className="mp-product-row">
+              <div className="mp-product-info">
+                <strong>{product.name}</strong>
+                <span className="muted"> · {categoryLabel(product.category)} · v{product.version}</span>
+                <p className="muted">{product.description}</p>
+              </div>
+              <div className="mp-product-meta">
+                <span className="mp-price">{product.priceCents === 0 ? "Free" : `$${(product.priceCents / 100).toFixed(2)}`}</span>
+                <span className={`mp-chip status-${product.status}`}>{product.status}</span>
+              </div>
+              <div className="mp-product-actions">
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(product)}>
+                  <Pencil size={13} /> Edit
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm danger-text" onClick={() => void remove(product)}>
+                  <Trash2 size={13} /> Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SellerDashboardModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="Seller Dashboard" subtitle="Manage your product listings and earnings" onClose={onClose} wide>
+      <SellerDashboardPanel />
     </Modal>
   );
 }
@@ -2324,20 +2394,628 @@ export function DataModal({
   );
 }
 
-const MarketplaceModal = ({ boot, onClose }: { boot: Bootstrap; onClose: () => void; }) => {
+/* ------------------------------------------------------------------ */
+/* Marketplace                                                         */
+/* ------------------------------------------------------------------ */
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function PackageImportPanel() {
+  const [file, setFile] = useState<File | null>(null);
+  const [signature, setSignature] = useState("");
+  const [productId, setProductId] = useState("");
+  const [purchaseId, setPurchaseId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [installed, setInstalled] = useState<InstalledProduct | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!file) {
+      setError("Choose a package file first.");
+      return;
+    }
+    if (
+      !window.confirm(
+        "Only install packages you trust. Packages may contain prompts and configuration files that agents will read. Continue?"
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setInstalled(null);
+    try {
+      const zipBuffer = await fileToBase64(file);
+      const result = await api.importPackage({
+        zipBuffer,
+        signature: signature.trim(),
+        productId: productId.trim() || undefined,
+        purchaseId: purchaseId.trim() || undefined,
+        approved: true
+      });
+      setInstalled(result.installedProduct);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <div className="p-6 bg-background rounded-lg shadow-sm">
-      <h2 className="text-xl font-bold mb-6">Marketplace</h2>
-      <p className="text-muted-foreground mb-4">Browse and purchase community bots and packages.</p>
-      <p className="text-xs text-muted-foreground">
-        All products are signature-verified and ZIP-validated for security.
+    <form className="inline-form" onSubmit={submit}>
+      <div className="inline-form-head">
+        <strong>Install a package</strong>
+      </div>
+      <p className="muted">
+        Packages are configuration-only ZIP archives validated for path traversal, banned file types, size limits,
+        manifest schema, SHA-256 hashes, and a cryptographic signature. No seller code is executed.
       </p>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3" style={{ marginTop: '2rem' }}>
-        <div className="p-4 border rounded" style={{ color: 'var(--foreground)' }}>
-          <p className="text-muted-foreground">No products available</p>
+      {error && <ErrorLine>{error}</ErrorLine>}
+      {installed && (
+        <div className="mp-notice">
+          Installed package {installed.productId} in workspace {installed.workspaceId} ({installed.status}).
+        </div>
+      )}
+      <div className="field-row">
+        <div className="field">
+          <label>Package archive (.zip)</label>
+          <input type="file" accept=".zip,.krlbot" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </div>
+        <div className="field">
+          <label>Signature (required)</label>
+          <input value={signature} onChange={(e) => setSignature(e.target.value)} placeholder="HMAC-SHA256 signature" autoComplete="off" />
         </div>
       </div>
+      <div className="field-row">
+        <div className="field">
+          <label>Product ID (optional)</label>
+          <input value={productId} onChange={(e) => setProductId(e.target.value)} placeholder="product-…" />
+        </div>
+        <div className="field">
+          <label>Purchase ID (optional)</label>
+          <input value={purchaseId} onChange={(e) => setPurchaseId(e.target.value)} placeholder="purchase-…" />
+        </div>
+      </div>
+      <div className="inline-actions">
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !file || !signature.trim()}>
+          {busy ? <Loader2 size={13} className="spin" /> : <Upload size={13} />} Install package
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function AdminModerationPanel() {
+  const [products, setProducts] = useState<MarketplaceProduct[]>([]);
+  const [sellers, setSellers] = useState<SellerProfile[]>([]);
+  const [payouts, setPayouts] = useState<MarketplacePayout[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      const [productResult, sellerResult, payoutResult] = await Promise.all([
+        api.adminProducts(),
+        api.adminSellers(),
+        api.adminPayouts()
+      ]);
+      setProducts(productResult.products);
+      setSellers(sellerResult.sellers);
+      setPayouts(payoutResult.payouts);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function act(key: string, action: () => Promise<unknown>) {
+    setBusy(key);
+    setError(null);
+    try {
+      await action();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (loading && products.length === 0 && sellers.length === 0 && payouts.length === 0) {
+    return (
+      <p className="muted">
+        <Loader2 size={13} className="spin" /> Loading moderation queue…
+      </p>
+    );
+  }
+
+  return (
+    <div className="mp-admin">
+      {error && <ErrorLine>{error}</ErrorLine>}
+
+      <h4>Products ({products.length})</h4>
+      {products.length === 0 && <p className="muted">No products submitted yet.</p>}
+      <div className="mp-product-list">
+        {products.map((product) => (
+          <div key={product.id} className="mp-product-row">
+            <div className="mp-product-info">
+              <strong>{product.name}</strong>
+              <span className="muted"> · {categoryLabel(product.category)} · by {product.sellerName}</span>
+              <p className="muted">{product.description}</p>
+            </div>
+            <span className={`mp-chip status-${product.status}`}>{product.status}</span>
+            <div className="mp-product-actions">
+              {product.status !== "approved" && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy === `product-${product.id}`}
+                  onClick={() => void act(`product-${product.id}`, () => api.adminUpdateProductStatus(product.id, "approved"))}
+                >
+                  Approve
+                </button>
+              )}
+              {product.status !== "rejected" && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={busy === `product-${product.id}`}
+                  onClick={() => void act(`product-${product.id}`, () => api.adminUpdateProductStatus(product.id, "rejected", "Rejected by admin"))}
+                >
+                  Reject
+                </button>
+              )}
+              {product.status === "approved" && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm danger-text"
+                  disabled={busy === `product-${product.id}`}
+                  onClick={() => void act(`product-${product.id}`, () => api.adminUpdateProductStatus(product.id, "suspended", "Suspended by admin"))}
+                >
+                  Suspend
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <h4>Sellers ({sellers.length})</h4>
+      {sellers.length === 0 && <p className="muted">No seller profiles yet.</p>}
+      <div className="mp-product-list">
+        {sellers.map((seller) => (
+          <div key={seller.id} className="mp-product-row">
+            <div className="mp-product-info">
+              <strong>{seller.displayName}</strong>
+              <span className="muted"> · {seller.contactEmail} · {seller.commissionRate}% commission</span>
+            </div>
+            <span className={`mp-chip status-${seller.status}`}>{seller.status}</span>
+            <div className="mp-product-actions">
+              {seller.status !== "verified" && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy === `seller-${seller.id}`}
+                  onClick={() => void act(`seller-${seller.id}`, () => api.adminUpdateSellerStatus(seller.id, "verified"))}
+                >
+                  Verify
+                </button>
+              )}
+              {seller.status !== "suspended" && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm danger-text"
+                  disabled={busy === `seller-${seller.id}`}
+                  onClick={() => void act(`seller-${seller.id}`, () => api.adminUpdateSellerStatus(seller.id, "suspended", "Suspended by admin"))}
+                >
+                  Suspend
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <h4>Payouts ({payouts.length})</h4>
+      {payouts.length === 0 && <p className="muted">No payout requests yet.</p>}
+      <div className="mp-product-list">
+        {payouts.map((payout) => (
+          <div key={payout.id} className="mp-product-row">
+            <div className="mp-product-info">
+              <strong>${(payout.amountCents / 100).toFixed(2)}</strong>
+              <span className="muted"> · {payout.currency} · seller {payout.sellerId}</span>
+            </div>
+            <span className={`mp-chip status-${payout.status}`}>{payout.status}</span>
+            <div className="mp-product-actions">
+              {payout.status === "pending" && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy === `payout-${payout.id}`}
+                  onClick={() => void act(`payout-${payout.id}`, () => api.adminUpdatePayoutStatus(payout.id, "approved"))}
+                >
+                  Approve
+                </button>
+              )}
+              {payout.status !== "paid" && payout.status !== "failed" && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy === `payout-${payout.id}`}
+                  onClick={() => void act(`payout-${payout.id}`, () => api.adminUpdatePayoutStatus(payout.id, "paid", "manual"))}
+                >
+                  Mark paid
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
+  );
+}
+
+export function MarketplaceModal({ boot, onClose }: { boot: Bootstrap; onClose: () => void }) {
+  const [view, setView] = useState<"browse" | "auth" | "sell" | "install" | "admin">("browse");
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authDisplayName, setAuthDisplayName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authRole, setAuthRole] = useState<"buyer" | "seller">("buyer");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [products, setProducts] = useState<MarketplaceProduct[]>(boot.marketplaceProducts ?? []);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
+  const [buyingId, setBuyingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!getAuthToken()) {
+        setAuthChecked(true);
+        return;
+      }
+      try {
+        const result = await api.authMe();
+        if (!cancelled) setAuthUser(result.user);
+      } catch {
+        setAuthSession(null);
+        if (!cancelled) setAuthUser(null);
+      } finally {
+        if (!cancelled) setAuthChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function loadProducts() {
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await api.marketplaceProducts();
+      setProducts(result.products);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadProducts();
+  }, []);
+
+  async function submitAuth(event: FormEvent) {
+    event.preventDefault();
+    setAuthBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result =
+        authMode === "login"
+          ? await api.authLogin({ email: authEmail.trim(), password: authPassword })
+          : await api.authRegister({
+              email: authEmail.trim(),
+              password: authPassword,
+              displayName: authDisplayName.trim(),
+              role: authRole
+            });
+      setAuthSession({ token: result.token, refreshToken: result.refreshToken });
+      setAuthUser(result.user);
+      setAuthPassword("");
+      setView("browse");
+      setNotice(`Signed in as ${result.user.displayName}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function logout() {
+    await api.authLogout();
+    setAuthUser(null);
+    setView("browse");
+    setNotice("Signed out.");
+  }
+
+  async function buy(product: MarketplaceProduct) {
+    if (!authUser) {
+      setView("auth");
+      return;
+    }
+    setBuyingId(product.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.createPurchase({ productId: product.id });
+      if (result.purchase.paymentStatus === "completed") {
+        setNotice(`Purchased "${product.name}". You can now install its package from the Install tab.`);
+      } else {
+        setNotice(`Order ${result.purchase.id} created for "${product.name}". Payment is pending settlement.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBuyingId(null);
+    }
+  }
+
+  const filtered = products.filter((product) => {
+    const matchesCategory = category === "all" || product.category === category;
+    const q = search.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      product.name.toLowerCase().includes(q) ||
+      product.description.toLowerCase().includes(q) ||
+      product.sellerName.toLowerCase().includes(q);
+    return matchesCategory && matchesSearch;
+  });
+
+  return (
+    <Modal
+      title="Marketplace"
+      subtitle="Discover, buy, and sell configuration-only agents, prompts, and workflows"
+      onClose={onClose}
+      wide
+    >
+      <div className="mp-topbar">
+        <div className="mp-tabs">
+          <button type="button" className={`mp-tab ${view === "browse" ? "active" : ""}`} onClick={() => setView("browse")}>
+            Browse
+          </button>
+          {!authUser && (
+            <button type="button" className={`mp-tab ${view === "auth" ? "active" : ""}`} onClick={() => setView("auth")}>
+              Sign in
+            </button>
+          )}
+          {authUser && (
+            <button type="button" className={`mp-tab ${view === "sell" ? "active" : ""}`} onClick={() => setView("sell")}>
+              Seller dashboard
+            </button>
+          )}
+          {authUser && (
+            <button type="button" className={`mp-tab ${view === "install" ? "active" : ""}`} onClick={() => setView("install")}>
+              Install package
+            </button>
+          )}
+          {authUser?.role === "admin" && (
+            <button type="button" className={`mp-tab ${view === "admin" ? "active" : ""}`} onClick={() => setView("admin")}>
+              Admin
+            </button>
+          )}
+        </div>
+        <div className="mp-account">
+          {authChecked && authUser ? (
+            <>
+              <span>
+                {authUser.displayName} <em className="mp-role">{authUser.role}</em>
+              </span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void logout()}>
+                Sign out
+              </button>
+            </>
+          ) : authChecked ? (
+            <span className="muted">Not signed in</span>
+          ) : null}
+        </div>
+      </div>
+
+      {error && <ErrorLine>{error}</ErrorLine>}
+      {notice && <div className="mp-notice">{notice}</div>}
+
+      {view === "auth" && !authUser && (
+        <form className="inline-form" onSubmit={submitAuth}>
+          <div className="inline-form-head">
+            <strong>{authMode === "login" ? "Sign in" : "Create an account"}</strong>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}
+            >
+              {authMode === "login" ? "Need an account? Register" : "Already have an account? Sign in"}
+            </button>
+          </div>
+          {authMode === "register" && (
+            <div className="field">
+              <label>Display name</label>
+              <input
+                value={authDisplayName}
+                onChange={(e) => setAuthDisplayName(e.target.value)}
+                placeholder="Your name"
+                maxLength={200}
+                required
+              />
+            </div>
+          )}
+          <div className="field-row">
+            <div className="field">
+              <label>Email</label>
+              <input
+                type="email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                placeholder="you@example.com"
+                autoComplete="email"
+                maxLength={255}
+                required
+              />
+            </div>
+            <div className="field">
+              <label>Password</label>
+              <input
+                type="password"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                placeholder={authMode === "register" ? "At least 8 characters" : "Your password"}
+                autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                required
+              />
+            </div>
+          </div>
+          {authMode === "register" && (
+            <div className="field">
+              <label>Account type</label>
+              <select value={authRole} onChange={(e) => setAuthRole(e.target.value as "buyer" | "seller")}>
+                <option value="buyer">Buyer</option>
+                <option value="seller">Seller</option>
+              </select>
+              <small>The first registered account on a fresh workspace becomes the administrator.</small>
+            </div>
+          )}
+          <div className="inline-actions">
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={
+                authBusy ||
+                !authEmail.trim() ||
+                !authPassword ||
+                (authMode === "register" && !authDisplayName.trim())
+              }
+            >
+              {authBusy ? <Loader2 size={13} className="spin" /> : <Check size={13} />}{" "}
+              {authMode === "login" ? "Sign in" : "Create account"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {view === "browse" && (
+        <>
+          <div className="mp-filters">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search products, sellers, descriptions…"
+              aria-label="Search marketplace"
+            />
+            <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter category">
+              <option value="all">All categories</option>
+              {MARKETPLACE_CATEGORY_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadProducts()} disabled={loading}>
+              {loading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Refresh
+            </button>
+          </div>
+
+          {!loading && filtered.length === 0 ? (
+            <p className="muted">
+              No products available{search || category !== "all" ? " for this filter" : ""}.{" "}
+              {authUser
+                ? "List the first product from the Seller dashboard."
+                : "Sign in to buy or sell on the marketplace."}
+            </p>
+          ) : (
+            <div className="mp-grid">
+              {filtered.map((product) => (
+                <article key={product.id} className="mp-card">
+                  <div className="mp-card-head">
+                    <span className="mp-category">{categoryLabel(product.category)}</span>
+                    <span className="mp-price">
+                      {product.priceCents === 0 ? "Free" : `$${(product.priceCents / 100).toFixed(2)}`}
+                    </span>
+                  </div>
+                  <h4>{product.name}</h4>
+                  <p className="mp-seller">
+                    by {product.sellerName} · v{product.version}
+                  </p>
+                  <p className="mp-desc">{product.description}</p>
+                  <div className="mp-card-actions">
+                    {authUser ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={buyingId === product.id}
+                        onClick={() => void buy(product)}
+                      >
+                        {buyingId === product.id ? (
+                          <Loader2 size={13} className="spin" />
+                        ) : (
+                          <Download size={13} />
+                        )}
+                        {product.priceCents === 0 ? "Get" : "Buy"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          setAuthMode("login");
+                          setView("auth");
+                        }}
+                      >
+                        Sign in to buy
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {view === "sell" && authUser && <SellerDashboardPanel />}
+      {view === "install" && authUser && <PackageImportPanel />}
+      {view === "admin" && authUser?.role === "admin" && <AdminModerationPanel />}
+
+      <div className="modal-footnote">
+        All products are configuration-only and signature-verified. Sellers are paid manually after completed sales;
+        the platform commission is frozen at purchase (15% verified sellers, 20% standard).
+      </div>
+    </Modal>
   );
 }
 

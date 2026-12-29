@@ -37,6 +37,7 @@ import {
   CreateRoomModal,
   ConnectorsModal,
   DataModal,
+  MarketplaceModal,
   McpModal,
   ObservabilityModal,
   ProvidersModal,
@@ -996,6 +997,10 @@ export default function App() {
             )
           }
         />
+      )}
+
+      {modal === "marketplace" && (
+        <MarketplaceModal boot={boot} onClose={() => setModal(null)} />
       )}
 
       {modal === "data" && (

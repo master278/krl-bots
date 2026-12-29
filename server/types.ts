@@ -191,6 +191,24 @@ export interface Workspace {
   createdAt: number;
 }
 
+export interface User {
+  id: string;
+  email: string;
+  passwordHash: string;
+  displayName: string;
+  role: string;
+  status: string;
+  createdAt: number;
+  lastLogin: number;
+  failedLoginAttempts: number;
+  suspendedAt: number | null;
+  suspensionReason: string | null;
+  usedRefreshTokenJtis: string[];
+  refreshTokenVersion: number;
+  passwordResetToken: string | null;
+  passwordResetExpiresAt: number | null;
+}
+
 export interface Database {
   version: number;
   providers: Provider[];
@@ -204,6 +222,7 @@ export interface Database {
   audit: AuditEntry[];
   workspaces: Workspace[];
   tools: Tool[];
+  users: User[];
   marketplaceProducts: MarketplaceProduct[];
   marketplacePurchases: MarketplacePurchase[];
   marketplaceProductReviews: MarketplacePurchaseReview[];
