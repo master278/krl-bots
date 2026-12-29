@@ -16,6 +16,7 @@ import {
   Wrench,
   X
 } from "lucide-react";
+import { Eye } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Bootstrap, SearchResult, Selection, Workspace } from "../lib/types";
 import { api } from "../lib/api";
@@ -32,6 +33,7 @@ interface SidebarProps {
   onOpenConnectors: () => void;
   onOpenTools: () => void;
   onOpenObservability: () => void;
+  onOpenMarketplace: () => void;
   connected: boolean;
   typing: Record<string, string[]>;
   unread: Record<string, number>;
@@ -75,6 +77,7 @@ export function Sidebar({
   onOpenConnectors,
   onOpenTools,
   onOpenObservability,
+  onOpenMarketplace,
   connected,
   typing,
   unread,
@@ -395,6 +398,11 @@ export function Sidebar({
             <Cable size={14} />
             <span>Connectors</span>
             <span className="footer-badge">{boot.connectors.length}</span>
+          </button>
+          <button type="button" className="footer-btn" onClick={onOpenMarketplace} title="Marketplace">
+            <Eye size={14} />
+            <span>Marketplace</span>
+            <span className="footer-badge">{boot.marketplaceProducts?.length || 0}</span>
           </button>
         </div>
         <div className="version-line">

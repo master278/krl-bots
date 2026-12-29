@@ -164,7 +164,7 @@ export default function App() {
   const [roomNotesEvent, setRoomNotesEvent] = useState<RoomNotesEvent | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [modal, setModal] = useState<
-    null | "bot" | "room" | "providers" | "mcp" | "connectors" | "data" | "tools" | "observability"
+    null | "bot" | "room" | "providers" | "mcp" | "connectors" | "data" | "tools" | "observability" | "marketplace"
   >(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [unread, setUnread] = useState<Record<string, number>>({});
@@ -805,6 +805,7 @@ export default function App() {
         onOpenConnectors={() => setModal("connectors")}
         onOpenTools={() => setModal("tools")}
         onOpenObservability={() => setModal("observability")}
+        onOpenMarketplace={() => setModal("marketplace")}
         connected={connected}
         typing={typing}
         unread={unread}

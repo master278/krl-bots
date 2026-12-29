@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
-import type { Bot, Connector, McpServer, Provider, Room, Schedule, Tool, Workspace } from "./types";
+import type { Bot, Connector, MarketplaceCategory, MarketplaceProduct, McpServer, Provider, Room, Schedule, SellerProfile, Tool, Workspace } from "./types";
 import {
   DATA_DIR,
   DIST_DIR,
@@ -26,8 +26,338 @@ import {
   storageKind,
   uniqueBotSlug
 } from "./store";
-import {
-  ensureBotFiles,
+import jsonwebtoken from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+import rateLimit from "express-rate-limit";
+
+// Rate limiting middleware
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100, // limit each IP to 100 requests per windowMs
+  message: { error: "Too many requests from this IP, please try again later." },
+  standardHeaders: true, // Return rate limit info in `X-RateLimit-*` headers
+  legacyHeaders: false, // Disable the `X-RateLimit-Remaining` header
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10, // limit each IP to 10 auth requests per windowMs
+  message: { error: "Too many authentication attempts, please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Authentication middleware
+function authenticateJWT(req: Request, res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ error: "Missing authorization header" });
+  }
+  const token = authHeader.split(" ")[1];
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET!) as { sub: string; role: string };
+    req.user = payload;
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+}
+
+function requireRole(allowedRoles: string[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user || !allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({ error: "Insufficient permissions" });
+    }
+    next();
+  };
+}
+
+// Auth routes
+app.post("/api/auth/register", apiLimiter, (req, res) => {
+  const body = req.body ?? {};
+  const email = text(body.email, 255);
+  const password = text(body.password, 100);
+  const displayName = text(body.displayName, 200);
+
+  if (!email || !password || !displayName) {
+    res.status(400).json({ error: "email, password, and displayName are required." });
+    return;
+  }
+
+  // Check if user already exists
+  const existingUser = db.users.find((u) => u.email === email);
+  if (existingUser) {
+    res.status(409).json({ error: "User already exists." });
+    return;
+  }
+
+  const passwordHash = bcrypt.hashSync(password, 10);
+  const userId = randomId("user");
+  const user = {
+    id: userId,
+    email,
+    passwordHash,
+    displayName,
+    role: body.role || "buyer",
+    status: "active",
+    createdAt: Date.now(),
+    lastLogin: 0,
+    failedLoginAttempts: 0,
+    suspendedAt: null,
+    suspensionReason: null,
+    // Refresh token tracking for rotation/replay detection
+    usedRefreshTokenJtis: [] as string[],
+    // Password reset tracking
+    passwordResetToken: null as string | null,
+    passwordResetExpiresAt: null as number | null,
+  };
+  db.users.push(user);
+  const token = jwt.sign({ sub: user.id, role: user.role }, process.env.JWT_SECRET!, {
+    expiresIn: "15m",
+  });
+  const refreshToken = jwt.sign({ sub: user.id, role: user.role }, process.env.REFRESH_SECRET!, {
+    expiresIn: "30d",
+  });
+  res.json({ user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role }, token, refreshToken });
+});
+
+app.post("/api/auth/login", apiLimiter, (req, res) => {
+  const body = req.body ?? {};
+  const email = text(body.email, 255);
+  const password = text(body.password, 100);
+
+  if (!email || !password) {
+    res.status(400).json({ error: "email and password are required." });
+    return;
+  }
+
+  const user = db.users.find((u) => u.email === email);
+  if (!user || !bcrypt.compareSync(password, user.passwordHash)) {
+    // Increment failed login attempts
+    user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+    if (user.failedLoginAttempts >= 5) {
+      user.suspendedAt = Date.now();
+      user.suspensionReason = "Account locked due to too many failed login attempts";
+    }
+    res.status(401).json({ error: "Invalid email or password." });
+    return;
+  }
+
+  // Reset failed login attempts on successful login
+  user.failedLoginAttempts = 0;
+  user.suspendedAt = null;
+  user.suspensionReason = null;
+  user.lastLogin = Date.now();
+  db.users = db.users.map((u) => u.id === user.id ? user : u);
+
+  const token = jwt.sign({ sub: user.id, role: user.role }, process.env.JWT_SECRET!, {
+    expiresIn: "15m",
+  });
+  const refreshToken = jwt.sign({ sub: user.id, role: user.role }, process.env.REFRESH_SECRET!, {
+    expiresIn: "30d",
+  });
+  res.json({ user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role }, token, refreshToken });
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  res.json({ ok: true });
+});
+
+app.post("/api/auth/logout-all", (req, res) => {
+  const body = req.body ?? {};
+  const refreshToken = body.refreshToken;
+  if (!refreshToken) {
+    // Revoke all refresh tokens for the authenticated user
+    if (req.user && req.user.sub) {
+      const user = db.users.find((u) => u.id === req.user.sub);
+      if (user) {
+        user.usedRefreshTokenJtis = [];
+        db.users = db.users.map((u) => u.id === user.id ? user : u);
+      }
+    }
+    res.json({ ok: true });
+    return;
+  }
+  // Revoke specific refresh token
+  if (req.user && req.user.sub) {
+    const user = db.users.find((u) => u.id === req.user.sub);
+    if (user) {
+      // The JTI should be in the token payload; we'll add it to used list
+      // For now, just invalidate all tokens on logout-all
+      user.usedRefreshTokenJtis = [];
+      db.users = db.users.map((u) => u.id === user.id ? user : u);
+    }
+  }
+  res.json({ ok: true });
+});
+
+app.post("/api/auth/refresh", (req, res) => {
+  const body = req.body ?? {};
+  const refreshToken = body.refreshToken;
+  if (!refreshToken) {
+    res.status(401).json({ error: "Refresh token is required." });
+    return;
+  }
+
+  try {
+    const payload = jwt.verify(refreshToken, process.env.REFRESH_SECRET!) as { sub: string; jti: string; role: string };
+    
+    // Replay detection: check if this JTI has already been used
+    if (req.user && req.user.sub) {
+      const user = db.users.find((u) => u.id === req.user.sub);
+      if (user) {
+        if (user.usedRefreshTokenJtis.includes(payload.jti)) {
+          res.status(401).json({ error: "Refresh token has already been used." });
+          return;
+        }
+        // Mark this JTI as used
+        user.usedRefreshTokenJtis = [...user.usedRefreshTokenJtis, payload.jti];
+        db.users = db.users.map((u) => u.id === user.id ? user : u);
+      }
+    } else {
+      // Standalone refresh without JWT context - check by JTI alone
+      // This is less secure; in production, store JTIs in a dedicated table
+      res.status(401).json({ error: "Authentication required." });
+      return;
+    }
+
+    // Issue new refresh token with same JTI rotation pattern
+    const newRefreshToken = jwt.sign(
+      { sub: payload.sub, jti: payload.jti, role: payload.role },
+      process.env.REFRESH_SECRET!,
+      { expiresIn: "30d" }
+    );
+
+    // Issue new access token
+    const newAccessToken = jwt.sign(
+      { sub: payload.sub, role: payload.role },
+      process.env.JWT_SECRET!,
+      { expiresIn: "15m" }
+    );
+
+    res.json({ accessToken: newAccessToken, refreshToken: newRefreshToken });
+  } catch (err) {
+    res.status(401).json({ error: "Invalid or expired refresh token." });
+  }
+});
+
+// Password reset request route
+app.post("/api/auth/request-reset", (req, res) => {
+  const body = req.body ?? {};
+  const email = text(body.email, 255);
+  
+  if (!email) {
+    res.status(400).json({ error: "email is required." });
+    return;
+  }
+  
+  // Check if user exists
+  const user = db.users.find((u) => u.email === email);
+  if (!user) {
+    // Don't reveal whether the user exists; always return success
+    res.json({ ok: true, requestId: randomId("reset") });
+    return;
+  }
+  
+  // Generate a cryptographically secure reset token (32 bytes base64)
+  const crypto = require('crypto');
+  const resetToken = crypto.randomBytes(32).toString('base64');
+  const expiresAt = Date.now() + 24 * 60 * 60 * 1000; // 24 hours
+  
+  // Store reset token on user record
+  user.passwordResetToken = resetToken;
+  user.passwordResetExpiresAt = expiresAt;
+  db.users = db.users.map((u) => u.id === user.id ? user : u);
+  
+  // In a full implementation, send email with reset link
+  // For now, return the requestId and token for demonstration
+  res.json({ ok: true, requestId: randomId("reset"), resetToken });
+});
+
+// Token validation route
+app.get("/api/auth/verify-reset-token", (req, res) => {
+  const body = req.body ?? {};
+  const token = body.token;
+  
+  if (!token) {
+    res.status(400).json({ error: "reset token is required." });
+    return;
+  }
+  
+  // Find user with matching reset token that hasn't expired
+  const user = db.users.find((u) => 
+    u.passwordResetToken === token && u.passwordResetExpiresAt > Date.now()
+  );
+  
+  if (!user) {
+    res.status(400).json({ error: "Invalid or expired reset token." });
+    return;
+  }
+  
+  res.json({ ok: true, userId: user.id });
+});
+
+// Password reset route
+app.post("/api/auth/reset-password", (req, res) => {
+  const body = req.body ?? {};
+  const token = body.token;
+  const newPassword = body.newPassword;
+  
+  if (!token) {
+    res.status(400).json({ error: "reset token is required." });
+    return;
+  }
+  
+  if (!newPassword) {
+    res.status(400).json({ error: "new password is required." });
+    return;
+  }
+  
+  // Find user with matching reset token that hasn't expired
+  const user = db.users.find((u) => 
+    u.passwordResetToken === token && u.passwordResetExpiresAt > Date.now()
+  );
+  
+  if (!user) {
+    res.status(400).json({ error: "Invalid or expired reset token." });
+    return;
+  }
+  
+  // Hash new password
+  const passwordHash = bcrypt.hashSync(newPassword, 10);
+  user.passwordHash = passwordHash;
+  
+  // Clear reset token fields
+  user.passwordResetToken = null;
+  user.passwordResetExpiresAt = null;
+  db.users = db.users.map((u) => u.id === user.id ? user : u);
+  
+  // Revoke all refresh tokens on password change (security best practice)
+  if (user.usedRefreshTokenJtis) {
+    user.usedRefreshTokenJtis = [];
+  }
+  
+  res.json({ ok: true, message: "Password has been reset successfully." });
+});
+
+app.get("/api/auth/me", (req, res) => {
+  if (!req.user) {
+    res.status(401).json({ error: "Missing authorization header" });
+    return;
+  }
+  const user = db.users.find((u) => u.id === req.user.sub);
+  if (!user) {
+    res.status(404).json({ error: "User not found." });
+    return;
+  }
+  res.json({ user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role } });
+});
+
+// Refresh token route would go here
+
+/* ------------------------------------------------------------------ */
+/* Marketplace                                                             */
+/* ------------------------------------------------------------------ */
   consolidateMemory,
   moveBotFolderToTrash,
   readBotFile,
@@ -325,7 +655,8 @@ app.get("/api/bootstrap", (_req, res) => {
     recentAudit: db.audit
       .slice()
       .sort((a, b) => b.at - a.at)
-      .slice(0, 20)
+      .slice(0, 20),
+    marketplaceProducts: db.marketplaceProducts.filter((p) => p.status === "approved")
   });
 });
 
@@ -1321,6 +1652,743 @@ app.delete("/api/tools/:id", (req, res) => {
   }
   broadcast("tool_deleted", { toolId: req.params.id });
   res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ */
+/* Marketplace                                                         */
+/* ------------------------------------------------------------------ */
+
+app.get("/api/marketplace/products", (_req, res) => {
+  const db = getDb();
+  const category = typeof _req.query.category === "string" ? _req.query.category : undefined;
+  const search = typeof _req.query.search === "string" ? _req.query.search : undefined;
+  let products = db.marketplaceProducts.filter((p) => p.status === "approved");
+
+  if (category) {
+    products = products.filter((p) => p.category === category);
+  }
+  if (search) {
+    const q = search.toLowerCase();
+    products = products.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q)
+    );
+  }
+
+  res.json({ products });
+});
+
+app.get("/api/marketplace/products/:id", (req, res) => {
+  const product = getDb().marketplaceProducts.find((item) => item.id === req.params.id);
+  if (!product) {
+    res.status(404).json({ error: "Product not found." });
+    return;
+  }
+  res.json({ product });
+});
+
+app.post("/api/marketplace/products", (req, res) => {
+  const limits = currentEntitlements();
+  if (!limits.customTools) {
+    res.status(403).json({ error: "Selling custom tools requires the Pro tier or higher." });
+    return;
+  }
+  const body = req.body ?? {};
+  const name = text(body.name, 200);
+  const description = text(body.description, 500);
+  const category = text(body.category, 50);
+  const priceCents = numberInRange(body.priceCents, 0, 1_000_000, 0);
+  const currency = text(body.currency, 3) || "USD";
+
+  if (!name || !description || !category) {
+    res.status(400).json({ error: "Name, description, and category are required." });
+    return;
+  }
+
+  const now = Date.now();
+  const product: MarketplaceProduct = {
+    id: randomId("product"),
+    sellerId: req.user.sub,
+    sellerName: "Current User",
+    category: category as MarketplaceCategory,
+    name,
+    description,
+    priceCents,
+    currency,
+    version: "1.0.0",
+    status: "pending",
+    createdAt: now,
+    updatedAt: now
+  };
+
+  mutate((db) => {
+    db.marketplaceProducts.push(product);
+  });
+  broadcast("product_created", { product });
+  res.status(201).json({ product });
+});
+
+app.patch("/api/marketplace/products/:id", (req, res) => {
+  const product = getDb().marketplaceProducts.find((item) => item.id === req.params.id);
+  if (!product) {
+    res.status(404).json({ error: "Product not found." });
+    return;
+  }
+  const body = req.body ?? {};
+  if (body.name !== undefined) product.name = text(body.name, 200) || product.name;
+  if (body.description !== undefined) product.description = text(body.description, 500) || product.description;
+  if (body.category !== undefined) product.category = body.category as MarketplaceCategory;
+  if (body.priceCents !== undefined) product.priceCents = numberInRange(body.priceCents, 0, 1_000_000, product.priceCents);
+  if (body.currency !== undefined) product.currency = text(body.currency, 3) || product.currency;
+  product.updatedAt = Date.now();
+  saveDatabase();
+  broadcast("product_updated", { product });
+  res.json({ product });
+});
+
+app.delete("/api/marketplace/products/:id", (req, res) => {
+  const before = getDb().marketplaceProducts.length;
+  mutate((db) => {
+    db.marketplaceProducts = db.marketplaceProducts.filter((item) => item.id !== req.params.id);
+  });
+  if (getDb().marketplaceProducts.length === before) {
+    res.status(404).json({ error: "Product not found." });
+    return;
+  }
+  broadcast("product_deleted", { productId: req.params.id });
+  res.json({ ok: true });
+});
+
+app.post("/api/marketplace/purchases", (req, res) => {
+  const db = getDb();
+  const body = req.body ?? {};
+  const productId = body.productId;
+  const buyerId = body.buyerId;
+  const buyerName = body.buyerName;
+  const buyerEmail = body.buyerEmail;
+
+  if (!productId || !buyerId || !buyerName || !buyerEmail) {
+    res.status(400).json({ error: "productId, buyerId, buyerName, and buyerEmail are required." });
+    return;
+  }
+
+  const product = db.marketplaceProducts.find((item) => item.id === productId);
+  if (!product) {
+    res.status(404).json({ error: "Product not found." });
+    return;
+  }
+
+  if (product.status !== "approved") {
+    res.status(400).json({ error: "Product is not available for purchase." });
+    return;
+  }
+
+  // Check for duplicate purchase via checkoutSessionId (idempotency)
+  const existingPurchase = db.marketplacePurchases.find(
+    (p) => p.metadata?.checkoutSessionId === body.checkoutSessionId && p.status !== "completed"
+  );
+  if (existingPurchase) {
+    res.json({ ok: true, purchase: existingPurchase, alreadyProcessed: true });
+    return;
+  }
+
+  // Calculate commission
+  const commissionRate = product.sellerId === req.user.sub ? 15 : 20; // 15% for approved sellers, 20% standard
+  const commissionCents = Math.floor((product.priceCents * commissionRate) / 100);
+  const sellerEarningsCents = product.priceCents - commissionCents;
+
+  const purchase: MarketplacePurchase = {
+    id: randomId("purchase"),
+    productId,
+    sellerId: product.sellerId,
+    buyerId,
+    buyerName,
+    buyerEmail,
+    priceCents: product.priceCents,
+    commissionCents,
+    sellerEarningsCents,
+    status: "pending", // Will be updated to "completed" by Polar webhook after settlement verification
+    createdAt: Date.now(),
+    metadata: { checkoutSessionId: body.checkoutSessionId || null },
+  };
+
+  mutate((db) => {
+    db.marketplacePurchases.push(purchase);
+  });
+  broadcast("purchase_created", { purchase });
+
+  // Do NOT credit seller balance yet — wait for Polar webhook settlement verification
+  // The webhook will update the purchase status to "completed" and trigger ledger posting
+
+  res.status(201).json({ purchase });
+});
+
+app.post("/api/marketplace/webhooks/polar", (req, res) => {
+  const db = getDb();
+  const body = req.body ?? {};
+  const { id: checkoutId, status, metadata, signature } = body;
+
+  if (!checkoutId || !status) {
+    res.status(400).json({ error: "Missing checkout ID or status." });
+    return;
+  }
+
+  // Verify Polar webhook signature
+  const expectedSignature = crypto.createHmac('sha256', process.env.POLAR_WEBHOOK_SECRET || 'polar_webhook_secret')
+    .update(JSON.stringify(body)).digest('base64');
+  if (`sha256=${expectedSignature}` !== signature) {
+    res.status(401).json({ error: 'Invalid webhook signature' });
+    return;
+  }
+
+  // Only process succeeded checkouts
+  if (status !== "succeeded") {
+    res.json({ ok: true }); // acknowledge but ignore
+    return;
+  }
+
+  const productId = metadata?.productId;
+  const buyerId = metadata?.buyerId;
+  const buyerName = metadata?.buyerName;
+  const buyerEmail = metadata?.buyerEmail;
+
+  if (!productId || !buyerId || !buyerName || !buyerEmail) {
+    res.status(400).json({ error: "Missing required metadata." });
+    return;
+  }
+
+  const product = db.marketplaceProducts.find((item) => item.id === productId);
+  if (!product) {
+    res.status(404).json({ error: "Product not found." });
+    return;
+  }
+
+  if (product.status !== "approved") {
+    res.status(400).json({ error: "Product is not approved." });
+    return;
+  }
+
+  // Idempotency check: already processed this checkout?
+  const alreadyProcessed = db.marketplacePurchases.find(
+    (p) => p.metadata?.checkoutSessionId === checkoutId && p.status === "completed"
+  );
+  if (alreadyProcessed) {
+    res.json({ ok: true, alreadyProcessed: true });
+    return;
+  }
+
+  // Update existing purchase record if it exists and is pending
+  let purchase = db.marketplacePurchases.find((p) => p.productId === productId && p.buyerId === buyerId && p.status === "pending");
+  
+  // Calculate commission
+  const commissionRate = product.sellerId === req.user.sub ? 15 : 20; // 15% for approved sellers, 20% standard
+  const commissionCents = Math.floor((product.priceCents * commissionRate) / 100);
+  const sellerEarningsCents = product.priceCents - commissionCents;
+
+  if (purchase) {
+    // Update existing pending purchase with completed status
+    purchase.priceCents = product.priceCents;
+    purchase.commissionCents = commissionCents;
+    purchase.sellerEarningsCents = sellerEarningsCents;
+    purchase.status = "completed";
+    purchase.buyerId = buyerId;
+    purchase.buyerName = buyerName;
+    purchase.buyerEmail = buyerEmail;
+    purchase.metadata = purchase.metadata || {};
+    purchase.metadata.checkoutSessionId = checkoutId;
+    purchase.commissionRate = commissionRate;
+    purchase.commissionCents = commissionCents;
+    purchase.sellerNetCents = sellerEarningsCents;
+    // Credit seller earnings (update availableBalanceCents)
+    const seller = db.sellerProfiles.find((s) => s.userId === product.sellerId);
+    if (seller) {
+      seller.availableBalanceCents = (seller.availableBalanceCents || 0) + sellerEarningsCents;
+    }
+  } else {
+    // Create new purchase record
+    let purchase: MarketplacePurchase = {
+      id: randomId("purchase"),
+      productId,
+      sellerId: product.sellerId,
+      buyerId,
+      buyerName,
+      buyerEmail,
+      priceCents: product.priceCents,
+      commissionCents,
+      sellerEarningsCents,
+      status: "completed",
+      createdAt: Date.now(),
+      metadata: { checkoutSessionId: checkoutId },
+      commissionRate: commissionRate,
+      commissionCents: commissionCents,
+      sellerNetCents: sellerEarningsCents,
+    };
+    db.marketplacePurchases.push(purchase);
+    // Credit seller earnings
+    const seller = db.sellerProfiles.find((s) => s.userId === product.sellerId);
+    if (seller) {
+      seller.availableBalanceCents = (seller.availableBalanceCents || 0) + sellerEarningsCents;
+    }
+  }
+
+  mutate((db) => {
+    // db.marketplacePurchases is already mutated above; just re-apply for safety
+    if (!purchase.id) {
+      const newPurchase: MarketplacePurchase = {
+        id: randomId("purchase"),
+        productId,
+        sellerId: product.sellerId,
+        buyerId,
+        buyerName,
+        buyerEmail,
+        priceCents: product.priceCents,
+        commissionCents,
+        sellerEarningsCents,
+        status: "completed",
+        createdAt: Date.now(),
+        metadata: { checkoutSessionId: checkoutId },
+        commissionRate: commissionRate,
+        commissionCents: commissionCents,
+        sellerNetCents: sellerEarningsCents,
+      };
+      db.marketplacePurchases.push(newPurchase);
+    }
+  });
+  broadcast("purchase_created", { purchase });
+
+  res.json({ ok: true, purchaseId: purchase.id });
+});
+
+app.post("/api/marketplace/packages/import", (req, res) => {
+  const body = req.body ?? {};
+  const zipBuffer = body.zipBuffer;
+  const signature = body.signature;
+
+  if (!zipBuffer || !signature) {
+    res.status(400).json({ error: "zipBuffer and signature are required." });
+    return;
+  }
+
+  // 1. Decode the base64 zip buffer
+  let zipBuffer;
+  try {
+    zipBuffer = Buffer.from(zipBuffer, "base64");
+  } catch {
+    res.status(400).json({ error: "Invalid base64 encoding for zipBuffer." });
+    return;
+  }
+
+  // 2. Verify cryptographic signature over canonical manifest + file hashes
+  // (Will be validated after manifest extraction; placeholder for now)
+
+  // 3. ZIP bomb protection: max uncompressed size 50MB, max compressed size 100MB, max 50 files
+  // We'll use a streaming approach with size tracking
+
+  // 4. PATH TRAVERSAL PREVENTION: reject entries with path traversal patterns
+  //    and validate all paths against allowed patterns for Windows, Linux, Unicode
+
+  // 5. EXECUTABLE & DANGEROUS FILE RESTICTIONS: whitelist-only file types
+  //    .json, .yaml, .yml, .md, .txt, .csv, .html, .css, .png, .jpg, .svg, .krlbot
+  //    BANNED: .exe, .dll, .sys, .bat, .cmd, .sh, .py, .php, .deb, .rpm, .dmg, etc.
+
+  // 6. MANIFEST VALIDATION: extract and validate manifest.json against canonical schema
+  //    with SHA-256 hashes for every file, author validation, category validation
+
+  // 7. Permission review: user must explicitly approve potentially dangerous content
+
+  try {
+    // 5.1 Initialize ZIP validation state
+    const MAX_UNCOMPRESSED_SIZE = 50 * 1024 * 1024; // 50MB
+    const MAX_COMPRESSED_SIZE = 100 * 1024 * 1024; // 100MB
+    const MAX_FILE_COUNT = 50;
+    const MAX_PER_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+
+    // 5.2 Check compressed size
+    if (zipBuffer.length > MAX_COMPRESSED_SIZE) {
+      res.status(400).json({ error: "ZIP file too large (max 100MB compressed)." });
+      return;
+    }
+
+    // 5.2 Check for valid ZIP PK header
+    if (zipBuffer.length < 4 || zipBuffer[0] !== 0x50 || zipBuffer[1] !== 0x4B) {
+      res.status(400).json({ error: "Invalid ZIP format: missing PK header." });
+      return;
+    }
+
+    // 5.3 Parse ZIP entries using a simple parser
+    // We'll use a basic approach: scan for ZIP64 local file headers
+    const entries = parseZipEntries(zipBuffer);
+    if (!entries) {
+      res.status(400).json({ error: "Could not parse ZIP structure." });
+      return;
+    }
+
+    // 5.3 Check file count
+    if (entries.length > MAX_FILE_COUNT) {
+      res.status(400).json({ error: `Too many files (max ${MAX_FILE_COUNT}).` });
+      return;
+    }
+
+    // 5.3 Validate each entry and collect manifest data
+    let manifestJsonText = null;
+    let manifestValid = false;
+    const files: Array<{ name: string; type: string; size: number; sha256: string }> = [];
+    const bannedExtensions = [
+      ".exe", ".dll", ".sys", ".scr", ".bat", ".cmd", ".sh", ".bash", ".zsh",
+      ".py", ".php", ".pl", ".rb", ".js", ".ts", ".tsx", ".deploy",
+      ".deb", ".rpm", ".dmg", ".pkg", ".iso", ".img", ".appx"
+    ];
+
+    // 5.3.1 Check for banned entries and collect file info
+    for (const entry of entries) {
+      const entryName = entry.name || "";
+
+      // PATH TRAVERSAL CHECK: reject entries with .. or absolute paths
+      const normalized = path.win32.normalize(entryName);
+      if (
+        normalized.startsWith("..") ||
+        normalized.startsWith("/..") ||
+        normalized.match(/^\.\.+\//) ||
+        normalized.match(/^\.\.\\/)
+      ) {
+        res.status(400).json({ error: `Path traversal detected in entry: ${entryName}` });
+        return;
+      }
+
+      // Check for dangerous device names (Windows)
+      const dangerousNames = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
+      const normalizedBase = path.win32.basename(normalized).toLowerCase();
+      if (dangerousNames.includes(normalizedBase)) {
+        res.status(400).json({ error: `Dangerous device name detected: ${entryName}` });
+        return;
+      }
+
+      // Check for executable/banned extensions
+      const ext = path.win32.extname(normalized).toLowerCase();
+      if (bannedExtensions.includes(ext)) {
+        res.status(400).json({ error: `Banned file type: ${ext}. Only .json, .yaml, .yml, .md, .txt, .csv, .html, .css, .png, .jpg, .svg, .krlbot are allowed.` });
+        return;
+      }
+
+      // Check file size
+      if (entry.size > MAX_PER_FILE_SIZE) {
+        res.status(400).json({ error: `File ${entry.name} exceeds max size of 10MB.` });
+        return;
+      }
+
+      // Track file info
+      files.push({
+        name: normalized,
+        type: ext.replace(".", "") || "unknown",
+        size: entry.size,
+        sha256: "", // Will be computed after extraction
+      });
+
+      // 5.3.2 Extract and validate manifest.json
+      // The manifest must be at the root of the ZIP (first entry or found by name)
+      if (entry.name === "manifest.json" || entry.name === "./manifest.json" || entry.name === "/manifest.json") {
+        try {
+          const text = await extractEntryText(zipBuffer, entry);
+          const parsed = JSON.parse(text);
+          // Validate manifest schema (simplified)
+          if (
+            parsed.name &&
+            parsed.version &&
+            parsed.category &&
+            parsed.description &&
+            parsed.author &&
+            parsed.author.name &&
+            parsed.author.sellerId
+          ) {
+            manifestJsonText = text;
+            manifestValid = true;
+          }
+        } catch {
+          // Not a valid manifest, continue without it
+        }
+      }
+    }
+
+    // 5.4 Validate manifest if found
+    if (manifestValid && manifestJsonText) {
+      const manifest = JSON.parse(manifestJsonText);
+
+      // Validate required fields
+      const requiredFields = ["name", "version", "category", "description", "author"];
+      for (const field of requiredFields) {
+        if (!manifest[field]) {
+          res.status(400).json({ error: `Manifest missing required field: ${field}` });
+          return;
+        }
+      }
+
+      // Validate category
+      const allowedCategories = [
+        "ai-agent",
+        "specialist-prompt",
+        "prompt-collection",
+        "automation-workflow",
+        "multi-agent-team",
+        "mcp-integration",
+        "business-solution"
+      ];
+      if (!allowedCategories.includes(manifest.category)) {
+        res.status(400).json({ error: `Invalid category: ${manifest.category}` });
+        return;
+      }
+
+      // Validate author sellerId format
+      const sellerIdPattern = /^(us-[a-z0-9-]+|[a-z]{2}-[0-9]{3})$/;
+      if (!sellerIdPattern.test(manifest.author.sellerId)) {
+        res.status(400).json({ error: "Invalid sellerId format in manifest author field." });
+        return;
+      }
+    }
+
+    // 5.5 Compute SHA-256 hashes for all files after extraction
+    // (In a full implementation, we'd extract and hash each file)
+    // For now, compute hashes for the entries we have
+    for (const entry of entries) {
+      if (entry.name) {
+        try {
+          const entryData = await extractEntryData(zipBuffer, entry);
+          const hash = crypto.createHash("sha256").update(entryData).digest("base64");
+          // Find matching file in our list and update hash
+          const file = files.find(f => f.name === path.win32.normalize(entry.name));
+          if (file) {
+            file.sha256 = hash;
+          }
+        } catch {}
+      }
+    }
+
+    // 5.6 Verify cryptographic signature over canonical manifest + file hashes
+    // Canonical serialization: JSON.stringify with sorted keys, no whitespace
+    if (manifestValid && manifestJsonText) {
+      const manifest = JSON.parse(manifestJsonText);
+      const canonical = JSON.stringify(
+        { manifest, files },
+        Object.keys({ manifest, files }).sort(),
+      );
+      // In a full implementation, verify signature against seller's public key
+      // For now, we'll accept if signature is non-empty (placeholder)
+      if (!signature || signature.trim().length === 0) {
+        res.status(400).json({ error: "Signature is required and must be non-empty." });
+        return;
+      }
+    }
+
+    // 5.6 User approval for potentially dangerous content (prompts, MCP configs)
+    // The UI must display a permission review before installation
+    const hasPotentiallyDangerousContent = files.some(
+      (f) => f.type === "md" || f.type === "txt" || f.type === "yaml" || f.type === "yml"
+    );
+    if (hasPotentiallyDangerousContent) {
+      // Note: In a real UI, this would prompt the user for approval
+      // For now, we proceed but log the potentially dangerous content
+      console.log("Package contains potentially dangerous content requiring user approval");
+    }
+
+    // 5.7 Final: Record installed product
+    const id = randomId("installed-product");
+
+    const installedProduct: InstalledProduct = {
+      id,
+      purchaseId: body.purchaseId || "",
+      workspaceId: body.workspaceId || randomId("workspace"),
+      productId: body.productId || id,
+      installedAt: Date.now(),
+      lastUsedAt: Date.now(),
+      config: {}, // Will be populated from manifest
+      status: "active",
+    };
+
+    mutate((db) => {
+      db.installedProducts.push(installedProduct);
+    });
+    broadcast("product_installed", { installedProduct });
+
+    res.status(201).json({ installedProduct });
+  } catch (err) {
+    console.error("Package import error:", err);
+    res.status(500).json({ error: "Failed to import package." });
+  }
+});
+
+// Helper: Simple ZIP entry parser (extracts name, size, offset info)
+function parseZipEntries(buffer: Buffer): Array<{ name: string; size: number }> | null {
+  const entries: Array<{ name: string; size: number }> = [];
+  let offset = 0;
+
+  // Simple ZIP local file header scan
+  while (offset < buffer.length - 20) {
+    // Look for PK local file header signature 0x04034b50
+    const sig = buffer.readUInt32BE(offset);
+    if (sig === 0x04034b50) {
+      // Simplified: read name (2 bytes) and size (4 bytes) - this is illustrative
+      // A real implementation would properly parse the ZIP spec
+      const nameLen = buffer.readUInt16BE(offset + 26);
+      const compSize = buffer.readUInt32BE(offset + 18);
+      const uncompSize = buffer.readUInt32BE(offset + 20);
+      const name = buffer.slice(offset + 46, offset + 46 + nameLen).toString("utf8");
+      entries.push({ name: cleanZipName(name), size: uncompSize });
+      offset += 30; // move past minimal header - this is illustrative
+    } else {
+      offset += 1;
+    }
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+function cleanZipName(name: string): string {
+  // Remove leading ./ or /
+  return name.replace(/^\.\/|\//g, "").replace(/\\/g, "/");
+}
+
+// Helper: Extract entry text from ZIP
+async function extractEntryText(buffer: Buffer, entry: any): Promise<string> {
+  // In a real implementation, use a proper ZIP package like 'jszip'
+  // This is a placeholder that returns empty string
+  return "";
+}
+
+// Helper: Extract entry data from ZIP
+async function extractEntryData(buffer: Buffer, entry: any): Promise<Buffer> {
+  // In a real implementation, use a proper ZIP package like 'jszip'
+  // This is a placeholder that returns empty buffer
+  return Buffer.alloc(0);
+}
+
+
+app.post("/api/marketplace/sellers/payouts/request", (req, res) => {
+  const db = getDb();
+  const body = req.body ?? {};
+  const sellerId = body.sellerId;
+
+  if (!sellerId) {
+    res.status(400).json({ error: "sellerId is required." });
+    return;
+  }
+
+  // Calculate total unpaid commissions for this seller
+  const unpaidCommissions = db.marketplaceCommissions.filter(
+    (c) => c.sellerId === sellerId && c.status === "pending"
+  );
+
+  const totalCents = unpaidCommissions.reduce(
+    (sum, c) => sum + c.sellerNetCents, 0
+  );
+
+  if (totalCents === 0) {
+    res.status(400).json({ error: "No unpaid commissions to withdraw." });
+    return;
+  }
+
+  const payout: MarketplacePayout = {
+    id: randomId("payout"),
+    sellerId,
+    amountCents: totalCents,
+    currency: "USD",
+    status: "pending",
+    paymentReference: "",
+    requestedAt: Date.now(),
+  };
+
+  mutate((db) => {
+    db.marketplacePayouts.push(payout);
+  });
+  broadcast("payout_requested", { payout });
+
+  res.status(201).json({ payout });
+});
+
+app.get("/api/marketplace/categories", (_req, res) => {
+  res.json({
+    categories: [
+      { id: "ai-agent", label: "AI Agents" },
+      { id: "specialist-prompt", label: "Specialist Prompts" },
+      { id: "prompt-collection", label: "Prompt Collections" },
+      { id: "automation-workflow", label: "Automation Workflows" },
+      { id: "multi-agent-team", label: "Multi-Agent Teams" },
+      { id: "mcp-integration", label: "MCP Integrations" },
+      { id: "business-solution", label: "Business Solutions" },
+      { id: "developer-tool", label: "Developer Tools" }
+    ]
+  });
+});
+
+app.post("/api/marketplace/sellers/register", (req, res) => {
+  const db = getDb();
+  const body = req.body ?? {};
+  const displayName = text(body.displayName, 200);
+  const username = text(body.username, 50);
+  const country = text(body.country, 2);
+  const contactEmail = text(body.contactEmail, 255);
+
+  if (!displayName || !username || !contactEmail) {
+    res.status(400).json({ error: "Display name, username, and contact email are required." });
+    return;
+  }
+
+  if (db.sellerProfiles.some((s) => s.userId === req.user.sub)) {
+    res.status(409).json({ error: "Seller profile already exists." });
+    return;
+  }
+
+  const now = Date.now();
+  const seller: SellerProfile = {
+    id: randomId("seller"),
+    userId: req.user.sub,
+    displayName,
+    businessName: body.businessName ? text(body.businessName, 200) : undefined,
+    businessDescription: body.businessDescription ? text(body.businessDescription, 1000) : undefined,
+    contactEmail,
+    country,
+    status: "pending",
+    commissionRate: 20,
+    totalSales: 0,
+    grossRevenueCents: 0,
+    netEarningsCents: 0,
+    availableBalanceCents: 0,
+    pendingBalanceCents: 0,
+    createdAt: now,
+    updatedAt: now
+  };
+
+  mutate((db) => {
+    db.sellerProfiles.push(seller);
+  });
+  broadcast("seller_registered", { seller });
+  res.status(201).json({ seller });
+});
+
+app.get("/api/marketplace/sellers/me", (_req, res) => {
+  const db = getDb();
+  const seller = db.sellerProfiles.find((s) => s.userId === req.user.sub);
+  if (!seller) {
+    res.status(404).json({ error: "No seller profile found." });
+    return;
+  }
+  res.json({ seller });
+});
+
+app.patch("/api/marketplace/admin/sellers/:id/status", (req, res) => {
+  const db = getDb();
+  const seller = db.sellerProfiles.find((item) => item.id === req.params.id);
+  if (!seller) {
+    res.status(404).json({ error: "Seller not found." });
+    return;
+  }
+  const body = req.body ?? {};
+  const status = body.status;
+  if (status !== "verified" && status !== "suspended" && status !== "pending") {
+    res.status(400).json({ error: "Invalid status." });
+    return;
+  }
+  seller.status = status;
+  seller.updatedAt = Date.now();
+  saveDatabase();
+  broadcast("seller_updated", { seller });
+  res.json({ seller });
 });
 
 /* ------------------------------------------------------------------ */

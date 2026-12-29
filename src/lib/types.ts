@@ -182,6 +182,7 @@ export interface Bootstrap {
   usage?: UsageSummary;
   auditCount?: number;
   recentAudit?: AuditEntry[];
+  marketplaceProducts?: MarketplaceProduct[];
 }
 
 export type LicenseTier = "free" | "pro" | "team" | "enterprise";
@@ -315,6 +316,152 @@ export interface BotFiles {
 export interface RoomFiles {
   notes: string;
   path: string;
+}
+
+export type MarketplaceCategory =
+  | 'ai-agent'
+  | 'specialist-prompt'
+  | 'prompt-collection'
+  | 'automation-workflow'
+  | 'multi-agent-team'
+  | 'mcp-integration'
+  | 'business-solution'
+  | 'developer-tool';
+
+export type MarketplaceProductStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+
+export type PurchaseStatus = 'pending' | 'completed' | 'failed' | 'refunded' | 'disputed';
+
+export type SellerStatus = 'pending' | 'verified' | 'suspended';
+
+export type PayoutStatus = 'pending' | 'approved' | 'paid' | 'failed';
+
+export type CommissionStatus = 'pending' | 'paid' | 'refunded' | 'disputed';
+
+export interface MarketplaceProduct {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  category: MarketplaceCategory;
+  name: string;
+  description: string;
+  fullDescription?: string;
+  priceCents: number;
+  currency: string;
+  version: string;
+  compatibility?: string;
+  installationInstructions?: string;
+  requirements?: string[];
+  changelog?: string;
+  supportInfo?: string;
+  refundPolicy?: string;
+  images?: string[];
+  params?: Record<string, { type: string; description: string }>;
+  permissions?: string[];
+  status: MarketplaceProductStatus;
+  createdAt: number;
+  updatedAt: number;
+  approvedAt?: number;
+  approvedBy?: string;
+  rejectedAt?: number;
+  rejectionReason?: string;
+}
+
+export interface MarketplacePurchase {
+  id: string;
+  productId: string;
+  buyerId: string;
+  priceCents: number;
+  currency: string;
+  commissionRate: number;
+  commissionCents: number;
+  sellerNetCents: number;
+  checkoutSessionId: string;
+  paymentStatus: PurchaseStatus;
+  licenseKey?: string;
+  licenseExpiresAt?: number;
+  licenseSeats: number;
+  metadata?: Record<string, string | number | boolean>;
+  createdAt: number;
+  completedAt?: number;
+  refundedAt?: number;
+  refundReason?: string;
+}
+
+export interface MarketplacePurchaseReview {
+  id: string;
+  productId: string;
+  purchaseId: string;
+  reviewerId: string;
+  rating: number;
+  title?: string;
+  body?: string;
+  isVerifiedPurchase: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SellerProfile {
+  id: string;
+  userId: string;
+  displayName: string;
+  businessName?: string;
+  businessDescription?: string;
+  contactEmail: string;
+  country?: string;
+  status: SellerStatus;
+  commissionRate: number;
+  totalSales: number;
+  grossRevenueCents: number;
+  netEarningsCents: number;
+  availableBalanceCents: number;
+  pendingBalanceCents: number;
+  createdAt: number;
+  updatedAt: number;
+  verifiedAt?: number;
+  suspendedAt?: number;
+  suspensionReason?: string;
+}
+
+export interface InstalledProduct {
+  id: string;
+  purchaseId: string;
+  workspaceId: string;
+  productId: string;
+  installedAt: number;
+  lastUsedAt?: number;
+  config?: Record<string, unknown>;
+  status: 'active' | 'uninstalled' | 'disabled';
+  uninstallReason?: string;
+}
+
+export interface MarketplaceCommission {
+  id: string;
+  purchaseId: string;
+  sellerId: string;
+  grossCents: number;
+  commissionRate: number;
+  commissionCents: number;
+  sellerNetCents: number;
+  paymentProcessorFeeCents: number;
+  status: CommissionStatus;
+  paidAt?: number;
+  payoutId?: string;
+  createdAt: number;
+}
+
+export interface MarketplacePayout {
+  id: string;
+  sellerId: string;
+  amountCents: number;
+  currency: string;
+  status: PayoutStatus;
+  paymentReference?: string;
+  requestedAt: number;
+  approvedAt?: number;
+  approvedBy?: string;
+  paidAt?: number;
+  failureReason?: string;
 }
 
 export interface ToastItem {

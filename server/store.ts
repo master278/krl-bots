@@ -7,11 +7,18 @@ import type {
   Connector,
   ConversationSummary,
   Database,
+  InstalledProduct,
+  MarketplaceCommission,
+  MarketplacePayout,
+  MarketplaceProduct,
+  MarketplacePurchase,
+  MarketplacePurchaseReview,
   McpServer,
   Message,
   Provider,
   Room,
   Schedule,
+  SellerProfile,
   Tool,
   Workspace
 } from "./types";
@@ -54,6 +61,7 @@ function openSqliteAt(pathname: string): SqliteDatabase | null {
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       PRAGMA busy_timeout = 5000;
+      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS items (
         collection TEXT NOT NULL,
         id TEXT NOT NULL,
@@ -71,6 +79,127 @@ function openSqliteAt(pathname: string): SqliteDatabase | null {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      -- Marketplace tables
+      CREATE TABLE IF NOT EXISTS marketplace_products (
+        id TEXT NOT NULL,
+        seller_id TEXT NOT NULL,
+        seller_name TEXT,
+        category TEXT,
+        name TEXT,
+        description TEXT,
+        price_cents INTEGER NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'USD',
+        version TEXT NOT NULL DEFAULT '1.0.0',
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_products_seller_id ON marketplace_products (seller_id);
+      CREATE INDEX IF NOT EXISTS idx_marketplace_products_status ON marketplace_products (status);
+      CREATE TABLE IF NOT EXISTS marketplace_purchases (
+        id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        buyer_id TEXT NOT NULL,
+        seller_id TEXT NOT NULL,
+        price_cents INTEGER NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'USD',
+        commission_rate INTEGER NOT NULL,
+        commission_cents INTEGER NOT NULL,
+        seller_net_cents INTEGER NOT NULL,
+        checkout_session_id TEXT UNIQUE,
+        payment_status TEXT NOT NULL DEFAULT 'pending',
+        metadata TEXT,
+        created_at INTEGER NOT NULL,
+        completed_at INTEGER,
+        refunded_at INTEGER,
+        refund_reason TEXT,
+        PRIMARY KEY (id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_purchases_buyer_seller ON marketplace_purchases (buyer_id, seller_id);
+      CREATE INDEX IF NOT EXISTS idx_marketplace_purchases_checkout ON marketplace_purchases (checkout_session_id);
+      CREATE TABLE IF NOT EXISTS marketplace_commissions (
+        id TEXT NOT NULL,
+        purchase_id TEXT NOT NULL UNIQUE,
+        seller_id TEXT NOT NULL,
+        gross_cents INTEGER NOT NULL,
+        commission_rate INTEGER NOT NULL,
+        commission_cents INTEGER NOT NULL,
+        seller_net_cents INTEGER NOT NULL,
+        payment_processor_fee_cents INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'pending',
+        paid_at INTEGER,
+        payout_id TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_commissions_seller_status ON marketplace_commissions (seller_id, status);
+      CREATE TABLE IF NOT EXISTS marketplace_payouts (
+        id TEXT NOT NULL,
+        seller_id TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'USD',
+        status TEXT NOT NULL DEFAULT 'pending',
+        payment_reference TEXT,
+        requested_at INTEGER NOT NULL,
+        approved_at INTEGER,
+        approved_by TEXT,
+        paid_at INTEGER,
+        failure_reason TEXT,
+        PRIMARY KEY (id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_payouts_seller_status ON marketplace_payouts (seller_id, status);
+      CREATE TABLE IF NOT EXISTS seller_profiles (
+        id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        display_name TEXT,
+        business_name TEXT,
+        business_description TEXT,
+        contact_email TEXT,
+        country TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        commission_rate INTEGER NOT NULL DEFAULT 20,
+        total_sales INTEGER NOT NULL DEFAULT 0,
+        gross_revenue_cents INTEGER NOT NULL DEFAULT 0,
+        net_earnings_cents INTEGER NOT NULL DEFAULT 0,
+        available_balance_cents INTEGER NOT NULL DEFAULT 0,
+        pending_balance_cents INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        verified_at INTEGER,
+        suspended_at INTEGER,
+        suspension_reason TEXT,
+        PRIMARY KEY (id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_seller_profiles_user_id ON seller_profiles (user_id);
+      CREATE INDEX IF NOT EXISTS idx_seller_profiles_status ON seller_profiles (status);
+      CREATE TABLE IF NOT EXISTS installed_products (
+        id TEXT NOT NULL,
+        purchase_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        installed_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        config TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        uninstall_reason TEXT,
+        PRIMARY KEY (id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_installed_products_purchase_id ON installed_products (purchase_id);
+      CREATE TABLE IF NOT EXISTS marketplace_product_reviews (
+        id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        purchase_id TEXT UNIQUE,
+        reviewer_id TEXT NOT NULL,
+        rating INTEGER NOT NULL,
+        title TEXT,
+        body TEXT,
+        is_verified_purchase INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_marketplace_product_reviews_product_id ON marketplace_product_reviews (product_id);
     `);
   } catch (error) {
     try {
@@ -158,7 +287,14 @@ function emptyDatabase(): Database {
     summaries: {},
     audit: [],
     workspaces: [],
-    tools: []
+    tools: [],
+    marketplaceProducts: [],
+    marketplacePurchases: [],
+    marketplaceProductReviews: [],
+    sellerProfiles: [],
+    installedProducts: [],
+    marketplaceCommissions: [],
+    marketplacePayouts: []
   };
 }
 
@@ -206,6 +342,27 @@ function loadFromSqlite(db: SqliteDatabase): Database | null {
         case "tools":
           data.tools.push(item as Tool);
           break;
+        case "marketplaceProducts":
+          data.marketplaceProducts.push(item as MarketplaceProduct);
+          break;
+        case "marketplacePurchases":
+          data.marketplacePurchases.push(item as MarketplacePurchase);
+          break;
+        case "marketplaceProductReviews":
+          data.marketplaceProductReviews.push(item as MarketplacePurchaseReview);
+          break;
+        case "sellerProfiles":
+          data.sellerProfiles.push(item as SellerProfile);
+          break;
+        case "installedProducts":
+          data.installedProducts.push(item as InstalledProduct);
+          break;
+        case "marketplaceCommissions":
+          data.marketplaceCommissions.push(item as MarketplaceCommission);
+          break;
+        case "marketplacePayouts":
+          data.marketplacePayouts.push(item as MarketplacePayout);
+          break;
         default:
           break;
       }
@@ -245,6 +402,13 @@ function snapshotItems(data: Database): Map<string, string> {
   for (const entry of data.audit) add("audit", entry.id, entry);
   for (const ws of data.workspaces) add("workspaces", ws.id, ws);
   for (const ws of data.tools) add("tools", ws.id, ws);
+  for (const tool of data.marketplaceProducts) add("marketplaceProducts", tool.id, tool);
+  for (const tool of data.marketplacePurchases) add("marketplacePurchases", tool.id, tool);
+  for (const tool of data.marketplaceProductReviews) add("marketplaceProductReviews", tool.id, tool);
+  for (const tool of data.sellerProfiles) add("sellerProfiles", tool.id, tool);
+  for (const tool of data.installedProducts) add("installedProducts", tool.id, tool);
+  for (const tool of data.marketplaceCommissions) add("marketplaceCommissions", tool.id, tool);
+  for (const tool of data.marketplacePayouts) add("marketplacePayouts", tool.id, tool);
   return map;
 }
 
@@ -402,6 +566,13 @@ function normalise(db: Database): Database {
   }));
   db.summaries = db.summaries && typeof db.summaries === "object" ? db.summaries : {};
   db.audit = Array.isArray(db.audit) ? db.audit.slice(-300) : [];
+  db.marketplaceProducts = Array.isArray(db.marketplaceProducts) ? db.marketplaceProducts : [];
+  db.marketplacePurchases = Array.isArray(db.marketplacePurchases) ? db.marketplacePurchases : [];
+  db.marketplaceProductReviews = Array.isArray(db.marketplaceProductReviews) ? db.marketplaceProductReviews : [];
+  db.sellerProfiles = Array.isArray(db.sellerProfiles) ? db.sellerProfiles : [];
+  db.installedProducts = Array.isArray(db.installedProducts) ? db.installedProducts : [];
+  db.marketplaceCommissions = Array.isArray(db.marketplaceCommissions) ? db.marketplaceCommissions : [];
+  db.marketplacePayouts = Array.isArray(db.marketplacePayouts) ? db.marketplacePayouts : [];
 
   // v2: new provider presets (9Router, OmniRouter). Runs once per workspace.
   if ((db.version ?? 1) < 2) {

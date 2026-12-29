@@ -224,6 +224,13 @@ export function createSeedDatabase(): Database {
     summaries: {},
     audit: [],
     workspaces: [],
-    tools: []
+    tools: [],
+    marketplaceProducts: [],
+    marketplacePurchases: [],
+    marketplaceProductReviews: [],
+    sellerProfiles: [],
+    installedProducts: [],
+    marketplaceCommissions: [],
+    marketplacePayouts: []
   };
 }

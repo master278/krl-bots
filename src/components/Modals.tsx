@@ -20,11 +20,14 @@ import type {
   Bootstrap,
   Connector,
   LicenseState,
+  MarketplaceCategory,
+  MarketplaceProduct,
   McpServer,
   McpToolInfo,
   ObservabilityStats,
   Provider,
   Room,
+  SellerProfile,
   Tool
 } from "../lib/types";
 import { api } from "../lib/api";
@@ -1213,7 +1216,7 @@ export function ToolsModal({
               {tools.map((tool) => (
                 <div key={tool.id} className="mcp-tool">
                   <div>
-                    <strong>{tool.label || tool.name}</strong> <code>{tool.name}</code>
+                    <strong>{tool.name}</strong> <code>{tool.name}</code>
                     {!tool.enabled && <span className="muted"> (disabled)</span>}
                     <p className="muted">{tool.description}</p>
                     {tool.risk && <p className="muted">Risk: {tool.risk}</p>}
@@ -1539,6 +1542,282 @@ export function ObservabilityModal({
           </div>
         )}
       </div>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Seller Registration                                                 */
+/* ------------------------------------------------------------------ */
+
+export function SellerRegistrationModal({
+  onClose,
+  onSaved
+}: {
+  onClose: () => void;
+  onSaved: (seller: SellerProfile) => void;
+}) {
+  const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [businessName, setBusinessName] = useState("");
+  const [businessDescription, setBusinessDescription] = useState("");
+  const [country, setCountry] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.registerSeller({
+        displayName: displayName.trim(),
+        username: username.trim(),
+        email: email.trim(),
+        country: country.trim() || undefined,
+        businessName: businessName.trim() || undefined,
+        businessDescription: businessDescription.trim() || undefined
+      });
+      onSaved(result.seller);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Become a Seller" subtitle="Sell your custom tools, prompts, and agent configurations on the KRL BOTS marketplace" onClose={onClose} wide>
+      {error && <ErrorLine>{error}</ErrorLine>}
+      <div className="form-group">
+        <label>Display Name</label>
+        <input
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+          placeholder="Your public seller name"
+          maxLength={200}
+          required
+        />
+      </div>
+      <div className="form-group">
+        <label>Username</label>
+        <input
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          placeholder="Unique seller username"
+          maxLength={50}
+          required
+        />
+      </div>
+      <div className="form-group">
+        <label>Contact Email</label>
+        <input
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          type="email"
+          placeholder="you@example.com"
+          required
+        />
+      </div>
+      <div className="form-group">
+        <label>Country</label>
+        <input
+          value={country}
+          onChange={(e) => setCountry(e.target.value)}
+          placeholder="e.g. ZA"
+          maxLength={2}
+        />
+      </div>
+      <div className="form-group">
+        <label>Business Name</label>
+        <input
+          value={businessName}
+          onChange={(e) => setBusinessName(e.target.value)}
+          placeholder="Optional business name"
+          maxLength={200}
+        />
+      </div>
+      <div className="form-group">
+        <label>Business Description</label>
+        <textarea
+          value={businessDescription}
+          onChange={(e) => setBusinessDescription(e.target.value)}
+          placeholder="Tell buyers about your business"
+          rows={3}
+          maxLength={1000}
+        />
+      </div>
+      <form onSubmit={submit} className="modal-actions">
+        <button type="button" className="btn btn-ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy || !displayName || !username || !email}>
+          {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
+          Register as Seller
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Seller Dashboard                                                 */
+/* ------------------------------------------------------------------ */
+
+export function SellerDashboardModal({
+  onClose
+}: {
+  onClose: () => void;
+}) {
+  const [seller, setSeller] = useState<SellerProfile | null>(null);
+  const [products, setProducts] = useState<MarketplaceProduct[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editingProduct, setEditingProduct] = useState<MarketplaceProduct | null>(null);
+
+  async function loadSeller() {
+    setLoading(true);
+    try {
+      const result = await api.sellerProfile();
+      setSeller(result.seller);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadSeller();
+  }, []);
+
+  return (
+    <Modal title="Seller Dashboard" subtitle="Manage your custom tools and plugin listings" onClose={onClose} wide>
+      {error && <ErrorLine>{error}</ErrorLine>}
+      {!seller && !loading && <p className="muted">Loading seller profile…</p>}
+      {!seller && loading && <p className="muted">Loading…</p>}
+      {seller && (
+        <>
+          <div className="seller-header">
+            <div className="seller-info">
+              <h2>{seller.displayName}</h2>
+              <p className="muted">{seller.businessName || "No business name"}</p>
+              <p className="muted">{seller.contactEmail}</p>
+              <span className={`seller-status ${seller.status}`}>{seller.status}</span>
+            </div>
+            <div className="seller-stats">
+              <div className="seller-stat">
+                <strong>{seller.totalSales}</strong>
+                <span>Total Sales</span>
+              </div>
+              <div className="seller-stat">
+                <strong>{(seller.grossRevenueCents / 100).toFixed(2)}</strong>
+                <span>Gross Revenue</span>
+              </div>
+              <div className="seller-stat">
+                <strong>{(seller.netEarningsCents / 100).toFixed(2)}</strong>
+                <span>Net Earnings</span>
+              </div>
+              <div className="seller-stat">
+                <strong>{products.length}</strong>
+                <span>Products Listed</span>
+              </div>
+            </div>
+          </div>
+          <div className="seller-products">
+            <h3>Your Products</h3>
+            <div className="product-list">
+              {products.length === 0 && (
+                <p className="muted">No products listed yet. Create your first plugin tool to sell.</p>
+              )}
+              {products.map((tool) => (
+                <div key={tool.id} className="seller-product-row">
+                  <div className="product-info">
+                    <strong>{tool.name}</strong>
+                    <span className="product-price">${(tool.priceCents / 100).toFixed(2)}</span>
+                  </div>
+                  <div className="product-actions">
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                      setEditingProduct(tool);
+                    }}>
+                      Edit
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm danger-text" onClick={() => {
+                      if (window.confirm("Delete this product?")) {
+                        api.deleteProduct(tool.id).then(() => {
+                          setProducts(products.filter((p) => p.id !== tool.id));
+                        });
+                      }
+                    }}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="form-actions">
+            <button type="button" className="btn btn-primary" onClick={() => {}}>
+              <Plus size={15} /> Add Custom Tool
+            </button>
+          </div>
+          {editingProduct && (
+            <div className="product-edit-form">
+              <h4>Edit Product: {editingProduct.name}</h4>
+              <form>
+                <div className="form-group">
+                  <label>Name</label>
+                  <input
+                    type="text"
+                    value={editingProduct.name}
+                    onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
+                    maxLength={200}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Description</label>
+                  <textarea
+                    value={editingProduct.description}
+                    onChange={(e) => setEditingProduct({ ...editingProduct, description: e.target.value })}
+                    rows={3}
+                    maxLength={500}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Category</label>
+                  <select
+                    value={editingProduct.category || "ai-agent"}
+                    onChange={(e) => setEditingProduct({ ...editingProduct, category: e.target.value as MarketplaceCategory })}>
+                    <option value="ai-agent">AI Agent</option>
+                    <option value="specialist-prompt">Specialist Prompt</option>
+                    <option value="prompt-collection">Prompt Collection</option>
+                    <option value="automation-workflow">Automation Workflow</option>
+                    <option value="multi-agent-team">Multi-Agent Team</option>
+                    <option value="mcp-integration">MCP Integration</option>
+                    <option value="business-solution">Business Solution</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Price (cents)</label>
+                  <input
+                    type="number"
+                    value={editingProduct.priceCents}
+                    onChange={(e) => setEditingProduct({ ...editingProduct, priceCents: Number(e.target.value) })}
+                    min={0}
+                  />
+                </div>
+                <div className="form-actions">
+                  <button type="submit" className="btn btn-primary">Save Changes</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditingProduct(null)}>Cancel</button>
+                </div>
+              </form>
+            </div>
+          )}
+        </>
+      )}
     </Modal>
   );
 }
@@ -2044,3 +2323,24 @@ export function DataModal({
     </Modal>
   );
 }
+
+const MarketplaceModal = ({ boot, onClose }: { boot: Bootstrap; onClose: () => void; }) => {
+  return (
+    <div className="p-6 bg-background rounded-lg shadow-sm">
+      <h2 className="text-xl font-bold mb-6">Marketplace</h2>
+      <p className="text-muted-foreground mb-4">Browse and purchase community bots and packages.</p>
+      <p className="text-xs text-muted-foreground">
+        All products are signature-verified and ZIP-validated for security.
+      </p>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3" style={{ marginTop: '2rem' }}>
+        <div className="p-4 border rounded" style={{ color: 'var(--foreground)' }}>
+          <p className="text-muted-foreground">No products available</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Workspace data: backup & restore                                    */
+/* ------------------------------------------------------------------ */

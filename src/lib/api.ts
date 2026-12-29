@@ -2,7 +2,12 @@ import type {
   AuditEntry,
   Bot,
   LicenseState,
+  MarketplaceProduct,
+  MarketplacePurchase,
+  MarketplacePayout,
+  InstalledProduct,
   ObservabilityStats,
+  SellerProfile,
   Tool,
   BotFiles,
   Bootstrap,
@@ -251,6 +256,32 @@ export const api = {
   deleteTool: (toolId: string) =>
     request<{ ok: boolean }>(`/api/tools/${id(toolId)}`, { method: "DELETE" }),
 
+  marketplaceProducts: () =>
+    request<{ tools: MarketplaceProduct[] }>("/api/marketplace/products"),
+
+  deleteProduct: (toolId: string) =>
+    request<{ ok: boolean }>(`/api/marketplace/products/${id(toolId)}`, { method: "DELETE" }),
+
+  updateProduct: (productId: string, patch: Partial<MarketplaceProduct>) =>
+    request<{ product: MarketplaceProduct }>(
+      `/api/marketplace/products/${id(productId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) }
+    ),
+
+  registerSeller: (input: {
+    displayName: string;
+    username: string;
+    email: string;
+    country?: string;
+    businessName?: string;
+    businessDescription?: string;
+  }) => request<{ seller: SellerProfile }>("/api/marketplace/sellers/register", {
+    method: "POST",
+    body: JSON.stringify(input)
+  }),
+
+  sellerProfile: () => request<{ seller: SellerProfile }>("/api/marketplace/sellers/me"),
+
   observabilityStats: () => request<ObservabilityStats>("/api/observability/stats"),
 
   license: () => request<LicenseState>("/api/license"),
@@ -271,6 +302,17 @@ export const api = {
   updateSchedule: (scheduleId: string, patch: Partial<Schedule>) =>
     request<{ schedule: Schedule }>(`/api/schedules/${id(scheduleId)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteSchedule: (scheduleId: string) => request<{ ok: boolean }>(`/api/schedules/${id(scheduleId)}`, { method: "DELETE" }),
+
+  createPurchase: (input: {
+    productId: string;
+    buyerId: string;
+    buyerName: string;
+    buyerEmail: string;
+  }) => request<{ purchase: MarketplacePurchase }>("/api/marketplace/purchases", {
+    method: "POST",
+    body: JSON.stringify(input)
+  }),
+
   runSchedule: (scheduleId: string) =>
     request<{ ok: boolean }>(`/api/schedules/${id(scheduleId)}/run`, { method: "POST", body: JSON.stringify({}) }),
 
@@ -300,5 +342,22 @@ export const api = {
     }),
 
   reorder: (input: { bots?: string[]; rooms?: string[] }) =>
-    request<{ ok: boolean }>("/api/workspace/reorder", { method: "POST", body: JSON.stringify(input) })
+    request<{ ok: boolean }>("/api/workspace/reorder", { method: "POST", body: JSON.stringify(input) }),
+
+  importPackage: (input: {
+    zipBuffer: string; // base64 encoded
+    signature: string;
+    purchaseId?: string;
+    workspaceId?: string;
+    productId?: string;
+  }) => request<{ installedProduct: InstalledProduct }>("/api/marketplace/packages/import", {
+    method: "POST",
+    body: JSON.stringify(input)
+  }),
+
+  requestPayout: (sellerId: string) =>
+    request<{ payout: MarketplacePayout }>("/api/marketplace/sellers/payouts/request", {
+      method: "POST",
+      body: JSON.stringify({ sellerId })
+    })
 };
